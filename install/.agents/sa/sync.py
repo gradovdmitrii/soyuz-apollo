@@ -5,19 +5,20 @@ description: Regenerates the root AGENTS.md, the generated project headers, the 
 type: script
 inputs: --force (overwrite a root AGENTS.md that has no generated marker)
 outputs: changed paths or "no changes" on stdout, WARN lines for owner content left unchanged; exit 0 ok, 1 refused, 2 error
-side_effects: writes root AGENTS.md, project headers, .claude/settings.json, .codex/config.toml, .codex/rules/s-a.rules; creates and removes managed links in .claude/skills/
+side_effects: writes root AGENTS.md, project headers, .claude/settings.json, .codex/config.toml, .codex/rules/s-a.rules; creates, repairs and removes managed links in .claude/skills/; a repair replaces a link that still points at the old folder after a move or copy, or an exact copy of the skill left by a copy tool
 destructive: false
 requires_owner: false
-version: 0.2.0
+version: 0.5.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
-from . import adapters, common, ownership, policy
+from . import adapters, archive, common, ownership, policy
 from .common import Refused, say
 
 
@@ -74,26 +75,82 @@ def sync_headers(root: Path) -> list[str]:
 
 
 def sync_links(root: Path) -> list[str]:
-    """Link .claude/skills/<skill> to .agents/skills/<skill>; drop managed links whose skill is gone."""
+    """Link .claude/skills/<skill> to .agents/skills/<skill>; repair links that a move or copy of the
+    installation left behind; drop managed links whose skill is gone."""
     changed = []
     links = root / ".claude" / "skills"
-    for name, skill in common.skills(root).items():
+    skills = common.skills(root)
+    for name, skill in skills.items():
         link = links / name
         found = ownership.state(root, link)
         if found == ownership.GENERATED:
             continue
-        if found != ownership.ABSENT:
+        if displaced(root, link):
+            common.remove_link(link)
+        elif is_copy(root, link, skill):
+            archive.delete(link)
+        elif found != ownership.ABSENT:
             what = "an owner link" if common.is_link(link) else "a real file or folder"
             say(f"WARN {common.rel(root, link)}: {what} is in the way; left unchanged")
             continue
-        common.make_link(link, skill)
+        make_link(link, skill)
         changed.append(common.rel(root, link))
     if links.is_dir():
         for entry in sorted(links.iterdir()):
-            if common.is_link(entry) and not entry.exists() and ownership.state(root, entry) == ownership.GENERATED:
+            if entry.name in skills or not common.is_link(entry):
+                continue
+            gone = not entry.exists() and ownership.state(root, entry) == ownership.GENERATED
+            if gone or displaced(root, entry):
                 common.remove_link(entry)
                 changed.append(common.rel(root, entry))
     return changed
+
+
+def make_link(link: Path, skill: Path) -> None:
+    """A relative symlink, so a move or copy keeps it working; on Windows a junction, which needs no
+    admin rights but holds an absolute target (displaced() finds it after a move or copy)."""
+    common.make_link(link, skill if os.name == "nt" else Path(os.path.relpath(skill, link.parent)))
+
+
+def displaced(root: Path, link: Path) -> bool:
+    """True for a link that S-A made in the folder this installation was moved or copied from.
+
+    Proof: the target is <old>/.agents/skills/<same name>, <old> lies outside this installation,
+    and <old> has no .agents/ any more or is a Soyuz-Apollo installation (.agents/VERSION).
+    A link into any other tree, such as a repository with its own .agents/skills/, stays owner content.
+    """
+    raw = common.link_target(link)
+    if raw is None or ownership.blocked(root, link):
+        return False
+    target = Path(os.path.normpath(link.parent / raw))
+    tail = [os.path.normcase(part) for part in target.parts[-3:]]
+    if tail != [os.path.normcase(part) for part in (".agents", "skills", link.name)]:
+        return False
+    old = target.parents[2]
+    if inside(old, root):
+        return False
+    return not (old / ".agents").exists() or (old / ".agents" / "VERSION").is_file()
+
+
+def inside(path: Path, root: Path) -> bool:
+    """Path is root or lies below it; case-insensitive where the OS is."""
+    path_text, root_text = (os.path.normcase(os.path.normpath(item)) for item in (path, root))
+    return path_text == root_text or path_text.startswith(root_text.rstrip(os.sep) + os.sep)
+
+
+def is_copy(root: Path, folder: Path, skill: Path) -> bool:
+    """True for a real folder that holds exactly the files of the skill, byte for byte, with no links.
+
+    Copy tools that follow links (Explorer, robocopy, xcopy, shutil.copytree) turn the link into such
+    a copy. Replacing it with the link loses nothing: the same bytes stay in .agents/skills/<name>.
+    """
+    if common.is_link(folder) or not folder.is_dir() or ownership.blocked(root, folder):
+        return False
+    try:
+        found = archive.manifest(folder)
+        return found == archive.manifest(skill) and all(kind != "link" for kind, _, _ in found.values())
+    except OSError:
+        return False
 
 
 def sync_adapters(root: Path, texts: dict[str, str]) -> list[str]:

@@ -8,7 +8,7 @@ outputs: add - verification lines and the next step; list - top-level names in t
 side_effects: add creates <archive>/<YYYY-MM-DD>-<name>/ with a copy and, for a repository, <name>.bundle; --remove deletes the original after verification
 destructive: true
 requires_owner: true
-version: 0.2.0
+version: 0.5.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """

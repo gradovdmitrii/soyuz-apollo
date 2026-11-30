@@ -1,0 +1,12 @@
+{
+  "type": "script",
+  "why": "Example only (folders starting with '_' do not count): name the battle scar or capability this case proves.",
+  "cmd": ["python", "{pkg}/scripts/example.py", "{work}/input/sample.txt", "{work}/out.txt"],
+  "timeout": 30,
+  "expect": {
+    "exit": 0,
+    "stdout_contains": ["done"],
+    "stdout_not_contains": ["Traceback"],
+    "files": true
+  }
+}

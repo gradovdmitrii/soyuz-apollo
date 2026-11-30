@@ -5,7 +5,7 @@ type: boundaries
 audience: agent
 load: always
 scope: installation
-version: 0.2.0
+version: 0.5.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 

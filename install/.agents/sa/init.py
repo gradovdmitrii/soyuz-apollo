@@ -5,10 +5,10 @@ description: Prepares a fresh installation (core repository, instance.toml, work
 type: script
 inputs: optional project name (kebab-case), --system, --adopt
 outputs: created or adopted paths and commit hashes on stdout; exit 0 ok, 1 refused, 2 error
-side_effects: creates folders and files; git init, soyuz-apollo.managed and local Git settings, a first commit in .agents/ or in the new project; runs sync; removes package-only files update.py and release-manifest.json from the root; --adopt writes only the project's .git/config
+side_effects: creates folders and files; git init, soyuz-apollo.managed and local Git settings, a first commit in .agents/ or in the new project; runs sync; removes package-only files update.py and release-manifest.json after a successful fresh install; --adopt writes only the project's .git/config
 destructive: false
 requires_owner: false
-version: 0.3.0
+version: 0.5.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """
@@ -16,6 +16,7 @@ origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from .common import Refused, say
 WORKSPACE = ("projects", "system-projects", "port/inbox", "port/outbox", "port/large-files")
 REPO_FILES = (".gitignore", ".gitattributes", ".editorconfig")
 PACKAGE_ONLY = ("update.py", "release-manifest.json")
+SKILL_MACHINE = "skill-machine"
 
 
 def is_package_file(path: Path) -> bool:
@@ -60,10 +62,7 @@ def run_installation(root: Path) -> int:
         for repo in repos:
             if ownership.state(root, repo) == ownership.GENERATED and common.configure_repo(repo):
                 say(f"configured: {common.rel(root, repo)} (local Git settings)")
-        code = sync.run(root, guarded=True)
-        if code == 0:
-            clean_package_files(root)
-        return code
+        return sync.run(root, guarded=True)
     in_the_way = [area for area in WORKSPACE if not workspace_ok(root, area)]
     if in_the_way:
         raise Refused(f"A file or link is in the way of the workspace folders {', '.join(in_the_way)}; "
@@ -93,7 +92,10 @@ def run_installation(root: Path) -> int:
         created.append(f".agents/.git (commit {common.git_ok('rev-parse', '--short', 'HEAD', repo=core)})")
     code = sync.run(root, guarded=True)
     if code == 0:
-        clean_package_files(root)
+        if SKILL_MACHINE in common.skills(root) and not os.path.lexists(root / "system-projects" / SKILL_MACHINE):
+            code = run_project(root, SKILL_MACHINE, system=True)
+        if code == 0:
+            clean_package_files(root)
     for item in created:
         say(f"created: {item}")
     say(f"init: installation ready at {root}; next: python sa.py init <name>")
@@ -127,6 +129,17 @@ def run_project(root: Path, name: str, system: bool, adopt: bool = False) -> int
         raise Refused(common.identity_help(missing))
     templates = root / ".agents" / "templates" / "project"
     files = {"AGENTS.md": common.render_project(root, name, kind)}
+    if system and name == SKILL_MACHINE and name in common.skills(root):
+        header, _, _ = files["AGENTS.md"].partition("\n# Local rules\n")
+        files["AGENTS.md"] = header + """
+# Local rules
+
+- Purpose: Keep run records for the installed Skill Machine.
+- Done when: Run decisions and results can be recovered from the journal and recorded state.
+- Results: Store run records in `runs/` and working files in `tmp/`.
+- Project skills: Use the system skill in `../../.agents/skills/skill-machine/`.
+"""
+        files["runs/.gitkeep"] = ""
     for file_name in REPO_FILES:
         text = common.read_text(templates / f"{file_name[1:]}.template")
         files[file_name] = common.split_passport(text)[1].replace("\r\n", "\n")

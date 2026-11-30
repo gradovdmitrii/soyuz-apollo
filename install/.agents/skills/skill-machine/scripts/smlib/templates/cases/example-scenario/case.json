@@ -1,0 +1,9 @@
+{
+  "type": "scenario",
+  "why": "Example only (folders starting with '_' do not count): the owner states the task in one phrase.",
+  "prompt": "The owner's request in their own words, for example: compare the two price lists from port/inbox",
+  "check": [
+    "The result file is in port/outbox/",
+    "The reply names every skipped row and why"
+  ]
+}

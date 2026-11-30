@@ -8,7 +8,7 @@ outputs: command output on stdout, refusals and errors on stderr; exit 0 ok, 1 r
 side_effects: those of the chosen command
 destructive: false
 requires_owner: false
-version: 0.2.0
+version: 0.5.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """

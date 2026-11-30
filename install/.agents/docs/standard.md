@@ -5,7 +5,7 @@ type: reference
 audience: agent
 load: on-demand
 scope: installation
-version: 0.2.0
+version: 0.5.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 
@@ -43,8 +43,10 @@ One format for every system file, so that agents and `python sa.py doctor` can u
 | `audience` | `agent`, `human`, `both` |
 | `load` | `always` (in context every session) or `on-demand` |
 | `scope` | `installation`, `project`, `skill` |
-| `version` | Framework version of the last change (`0.2.0`) |
+| `version` | Framework release the file ships with (`0.2.0`) |
 | `origin` | `Soyuz-Apollo Framework \| by <Author> \| <YYYY-MM>`; third-party files keep their own origin |
+
+- `version` in a passport is the framework release the file ships with. A skill records its own revision as `revision` under `metadata:` (S3).
 
 Example:
 
@@ -85,7 +87,11 @@ metadata:
 
 ### S4. Sections
 
-Use only these section names, in this order. Each type has required sections; add optional ones only when they have content. Never leave an empty section.
+Use these second-level headings in the order shown for core Markdown and every `SKILL.md` examined by `doctor`. Add optional sections when they have content. Fenced examples and the marked output body of a template are excluded from the heading check.
+
+A skill package's `README.md` and Markdown files under `references/` may use subject headings when their passport declares `scope: skill`. Core passport requirements in S1 still apply.
+
+`doctor` reports missing required headings as `ERROR SECTION`. Unexpected, duplicate, out-of-order or empty sections produce `WARN SECTION`.
 
 | Section | Holds |
 |---|---|
@@ -102,7 +108,7 @@ Use only these section names, in this order. Each type has required sections; ad
 |---|---|---|
 | `boundaries` | Purpose, MUST, IF UNSURE | - |
 | `guide` | Purpose, IF UNSURE | ROUTES, STEPS, DEFAULT, EXAMPLES, REFERENCES |
-| `procedure`, `skill` | Purpose, STEPS, IF UNSURE | MUST, DEFAULT, EXAMPLES, REFERENCES |
+| `procedure`, `skill` | Purpose, STEPS, EXAMPLES, IF UNSURE | MUST, DEFAULT, REFERENCES |
 | `reference` | Purpose, MUST | any |
 | `template` | Purpose | any |
 | `script` | passport in docstring (S9) | - |
@@ -118,7 +124,7 @@ Use only these section names, in this order. Each type has required sections; ad
 7. Use plain terms. No metaphors; terms not obvious to a model go to the glossary.
 8. Add at least one example to every `procedure`, `skill`, and every non-obvious rule.
 9. Never put history, editorial notes, or "changed for ..." remarks in working files. History lives in Git and in the source repository CHANGELOG.
-10. Never link to external URLs from core files.
+10. Never link to external URLs from core documents. Program code may contain the endpoints it calls.
 
 ### S6. References
 
@@ -161,7 +167,9 @@ See `.agents/docs/glossary.md` for terms. If missing: use the English keys as wr
 
 ### S9. Scripts
 
-- Python 3.11+, standard library only, type hints.
+- Python 3.11+, type hints. Core scripts (`sa.py`, `.agents/sa/`) and the Skill Machine program (`.agents/skills/skill-machine/scripts/`) use the standard library only.
+- A skill's own scripts may use third-party libraries or CLIs when the owner approved them in the skill brief and the package `requirements.txt` pins each as `name==version`.
+- Throwaway working scripts in `tmp/` may use any library.
 - Scripts use their own field set instead of S2: `name`, `description`, `type: script`, `inputs`, `outputs`, `side_effects`, `destructive`, `requires_owner`, `version`, `origin`. They have no `audience`, `load`, or `scope`.
 - For `.ps1` and `.sh`, write the same fields at the top as a comment block: every line starts with `# `, and the block opens and closes with `# ---`.
 - Put the passport as the first lines of the module docstring:
@@ -231,6 +239,7 @@ end_of_line = crlf
 __pycache__/
 *.pyc
 config/instance.toml
+/update-backup/
 ```
 
 `.gitignore` for a project:

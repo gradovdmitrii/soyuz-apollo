@@ -5,7 +5,7 @@ description: Updates a Soyuz-Apollo installation in place from the unpacked rele
 type: script
 inputs: plan --target DIR, apply --target DIR [--conflicts replace|keep], rollback --target DIR, verify --zip FILE
 outputs: one fact per line on stdout; exit 0 ok, 1 refused with nothing changed, 2 rolled back automatically or unexpected error, 3 applied with problems, 4 restore failed
-side_effects: apply and rollback lock the installation, replace, add and delete release files, write .agents/update-backup/ and one line in .agents/.git/info/exclude, run sa.py sync and doctor, commit the core repository; plan and verify write nothing
+side_effects: apply and rollback lock the installation, replace, add and delete release files (with --conflicts replace also extra files in a skill folder the release ships), write .agents/update-backup/ and one line in .agents/.git/info/exclude, run sa.py sync and doctor, provision the Skill Machine workspace if absent, commit the core repository; plan and verify write nothing
 destructive: false
 requires_owner: true
 version: 0.3.0
@@ -38,6 +38,7 @@ MANIFEST = "release-manifest.json"
 KIT_ROOT = ("sa.py", "LICENSE", ".ignore", "README.md", "README.en.md")
 BACKUP = "update-backup"
 PROTECTED = (".agents/.git/", ".agents/config/instance.toml", f".agents/{BACKUP}/")
+SKILLS = ".agents/skills/"
 TOOL_TRAILERS = "Agent: s-a-satellite\nModel: none\n"
 TMP_SUFFIX = ".sa-update-tmp"
 NOT_A_FILE = "not-a-file"
@@ -45,7 +46,9 @@ RESTART = ("required", "recommended", "no")
 # Conflict detail -> (text for the owner, action when the owner chooses "replace").
 CONFLICTS = {"edited": ("edited; new version in release", "replace"),
              "removed": ("edited; removed from release", "delete"),
-             "taken": ("not a release file; the path belongs to a new release file", "replace")}
+             "taken": ("not a release file; the path belongs to a new release file", "replace"),
+             "extra": ("not in the release, inside a skill folder the release ships; "
+                       "replace moves it to the rollback folder", "delete")}
 
 
 class Refused(Exception):
@@ -169,6 +172,40 @@ def disk_hash(path: Path) -> str | None:
     return sha256(path) if path.is_file() and not path.is_symlink() else NOT_A_FILE
 
 
+def is_link(path: Path) -> bool:
+    """True for a symlink or a Windows junction."""
+    try:
+        os.readlink(path)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def skill_extras(target: Path, known: set[str], new: dict[str, str]) -> list[str]:
+    """Files in a skill folder that the new release ships, listed by neither release: files of an earlier copy
+    of the skill or owner additions. They become conflicts, so stale instructions never stay silently next to
+    the new skill. Links are not followed; __pycache__ folders are left alone."""
+    folded = {path.lower() for path in known}
+    slugs = sorted({path.split("/")[2] for path in new if path.startswith(SKILLS) and path.count("/") > 2})
+    found = []
+    for slug in slugs:
+        top = target / SKILLS / slug
+        if is_link(top) or not top.is_dir():
+            continue
+        for folder, dirs, files in os.walk(top):
+            dirs[:] = sorted(name for name in dirs if name != "__pycache__" and not is_link(Path(folder) / name))
+            for name in sorted(files):
+                path = Path(folder) / name
+                rel = path.relative_to(target).as_posix()
+                if rel.lower() in folded:
+                    continue
+                if path.is_symlink() or not path.is_file() or "\\" in rel or ":" in rel:
+                    raise Refused(f"{rel} is a link or has a name the rollback folder cannot hold; "
+                                  "move it out of the skill folder, then retry")
+                found.append(rel)
+    return found
+
+
 def prepare(target: Path) -> dict:
     """Run every check and classify each path of the two tables (decision U7). Writes nothing."""
     check_target(target)
@@ -196,6 +233,8 @@ def prepare(target: Path) -> dict:
             kind = "unchanged" if disk is None else "delete" if disk == old else "conflict"
             detail = "removed" if kind == "conflict" else ""
         items.append((path, kind, detail))
+    items += [(path, "conflict", "extra") for path in skill_extras(target, set(base) | set(new), new)]
+    items.sort()
     return {"manifest": manifest, "from": source, "to": to, "items": items,
             "current": source == to and all(kind == "unchanged" for _, kind, _ in items)}
 
@@ -262,9 +301,9 @@ def hide_backup(target: Path) -> None:
         say(f"WARN git: cannot update .agents/.git/info/exclude: {exc}")
 
 
-def run_sa(target: Path, command: str) -> tuple[int, list[str]]:
+def run_sa(target: Path, command: str, *args: str) -> tuple[int, list[str]]:
     """Run python sa.py <command> in the target with this interpreter and relay its output."""
-    proc = subprocess.run([sys.executable, str(target / "sa.py"), command], cwd=target, capture_output=True,
+    proc = subprocess.run([sys.executable, str(target / "sa.py"), command, *args], cwd=target, capture_output=True,
                           stdin=subprocess.DEVNULL)
     lines = (proc.stdout + proc.stderr).decode("utf-8", "replace").splitlines()
     for line in lines:
@@ -394,14 +433,32 @@ def cmd_plan(target: Path) -> int:
     plan = prepare(target)
     if plan["current"]:
         say(f"ALREADY-UP-TO-DATE {plan['to']}")
+        if needs_skill_workspace(target, plan):
+            say("PENDING system-projects/skill-machine/; rerun apply to create it")
         return 0
     print_plan(plan)
     return 0
 
 
+def needs_skill_workspace(target: Path, plan: dict) -> bool:
+    skill = f"{SKILLS}skill-machine/SKILL.md"
+    return (skill in plan["manifest"]["kit"] and (target / skill).is_file()
+            and not os.path.lexists(target / "system-projects" / "skill-machine"))
+
+
+def provision_skill_workspace(target: Path) -> bool:
+    # This project is outside the kit. Once created it is preserved by rollback.
+    if run_sa(target, "init", "--system", "skill-machine")[0]:
+        say("Skill Machine workspace is pending; resolve the INIT error, then rerun apply.")
+        return False
+    return True
+
+
 def cmd_apply(target: Path, conflicts: str | None) -> int:
     plan = prepare(target)
     if plan["current"]:
+        if needs_skill_workspace(target, plan) and not provision_skill_workspace(target):
+            return 3
         say(f"ALREADY-UP-TO-DATE {plan['to']}")
         return 0
     actions, kept = [], []
@@ -456,14 +513,15 @@ def cmd_apply(target: Path, conflicts: str | None) -> int:
         return 2
     commit_core(target, f"Update Soyuz-Apollo {plan['to']} (src {plan['manifest']['src']})")
     write_journal(folder, journal | {"status": "applied"})
-    problems = run_sa(target, "doctor")[0]
+    provision_error = needs_skill_workspace(target, plan) and not provision_skill_workspace(target)
+    problems = bool(run_sa(target, "doctor")[0]) or provision_error
     for path in kept:
         say(f"KEPT {path} (core is partly old)")
     for line in sync_lines:
         match = re.fullmatch(r"changed: ((?:projects|system-projects)/[^/]+/AGENTS\.md)", line.strip())
         if match:
             say(f"HEADER-CHANGED {match.group(1)}")
-    say(f"APPLIED-WITH-PROBLEMS {plan['from']} -> {plan['to']}; read the DOCTOR lines" if problems
+    say(f"APPLIED-WITH-PROBLEMS {plan['from']} -> {plan['to']}; read the INIT and DOCTOR lines" if problems
         else f"APPLIED {plan['from']} -> {plan['to']}")
     say(f"RESTART-CHAT {plan['manifest']['restart_chat']}")
     for note in plan["manifest"]["notes"]:

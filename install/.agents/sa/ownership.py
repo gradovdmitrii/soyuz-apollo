@@ -8,7 +8,7 @@ outputs: none
 side_effects: none on import; mark_managed writes one key into a repository's local .git/config
 destructive: false
 requires_owner: false
-version: 0.2.0
+version: 0.5.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """

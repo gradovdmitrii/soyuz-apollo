@@ -8,7 +8,7 @@ outputs: <repo> <short hash> <summary> on stdout; exit 0 ok, 1 refused or nothin
 side_effects: git add and git commit in one repository
 destructive: false
 requires_owner: false
-version: 0.2.0
+version: 0.5.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """
@@ -35,6 +35,9 @@ def run(root: Path, paths: list[str], message: str, agent: str | None, model: st
         repo = find_repo(root, path)
         if repo is None:
             raise Refused(f"{arg}: no repository owns this path; create a project with: python sa.py init <name>")
+        if not owned_repo(root, repo):
+            raise Refused(f"refuse: {common.rel(root, path)} is inside a nested repository {common.rel(root, repo)}; "
+                          "commit only .agents, projects/<name> or system-projects/<name>")
         repos.setdefault(repo, []).append(path.relative_to(repo).as_posix())
     if len(repos) > 1:
         names = ", ".join(common.rel(root, repo) for repo in repos)
@@ -70,3 +73,10 @@ def find_repo(root: Path, path: Path) -> Path | None:
             return current
         current = current.parent
     return None
+
+
+def owned_repo(root: Path, repo: Path) -> bool:
+    """S-A commits only into .agents/, projects/<name>/ and system-projects/<name>/, never into a repository
+    nested below them (a clone under tmp/, a submodule)."""
+    parts = repo.relative_to(root).parts
+    return parts == (".agents",) or (len(parts) == 2 and parts[0] in [area for area, _ in common.PROJECT_AREAS])

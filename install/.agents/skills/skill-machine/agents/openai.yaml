@@ -1,0 +1,4 @@
+interface:
+  display_name: "[S-A] Скилл-машина"
+  short_description: "Создание, адаптация и обслуживание навыков С-А"
+  default_prompt: "Используй $skill-machine: создай, адаптируй или обслужи навык для Союз-Аполлон."

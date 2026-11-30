@@ -5,7 +5,7 @@ type: reference
 audience: both
 load: on-demand
 scope: installation
-version: 0.4.0
+version: 0.5.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 
@@ -40,10 +40,16 @@ Give every concept one English term for files and agent text, and one Russian di
 | outbox | Исходящие | `port/outbox/`: results the owner takes out of the OS; a local folder, not a publication. |
 | large files | Крупные файлы | `port/large-files/`: large transfer files kept out of projects. |
 | archive | Архив | Preserved material in a folder outside the installation; access only on an explicit owner command (B1). |
-| handoff | Передача | `projects/<name>/handoff.md`: goal, state, owner decisions, open questions, next step. |
+| project chronicle | Летопись проекта | Dated project events with sources, written at the owner's request. |
 | skill | Навык | A folder with `SKILL.md` that teaches an agent a repeatable task (Agent Skills format). |
 | system skill | Системный навык | An OS-level skill in `.agents/skills/<name>/`; `python sa.py sync` links it into `.claude/skills/`. |
 | project skill | Навык проекта | A skill for one project in `projects/<name>/.agents/skills/<name>/`; installing it does not make it a system skill. |
+| Skill Machine | Скилл-машина | The system skill `.agents/skills/skill-machine/` that creates, adapts, or services a skill; its program `scripts/sm.py` drives each run. |
+| run | Прогон | One Skill Machine job for one skill, kept in `system-projects/skill-machine/runs/<slug>/`: brief, journal, state, receipts, drafts, trials. |
+| gate | Ворота | The check that `sm.py done` runs at the end of a stage; the run moves on only after `GATE PASS`. |
+| receipt | Квитанция | One line in a run's `receipts.jsonl`, written by `sm.py` for a stage, test, probe, or owner answer; proof that the step happened. |
+| test case | Тестовый случай | One check of a skill in `runs/<slug>/tests/cases/<case>/case.json`; a script case or a chat scenario, with the pitfall it guards. |
+| manual test | Ручной тест | The owner's own check of an installed skill by `manual-test.md`; a run closes only after the owner's answer. |
 | passport | Паспорт | Front matter at the top of a system file with fields from `.agents/docs/standard.md` S2. |
 | generated file | Сгенерированный файл | A file written by `python sa.py`; it starts with a GENERATED marker; edit its source instead. |
 | S-A-Satellite | S-A-Satellite | The `sa` tool: `python sa.py init`, `sync`, `doctor`, `commit`, `backup`; id `s-a-satellite`. |
@@ -54,6 +60,7 @@ Give every concept one English term for files and agent text, and one Russian di
 
 - The owner writes "положи результат в Исходящие": save the file to `port/outbox/`.
 - The owner writes "создай новую Сферу health": run `python sa.py init health`.
+- The owner writes "сделай навык через Скилл-машину": follow `.agents/skills/skill-machine/SKILL.md` and start a run.
 
 ## IF UNSURE
 

@@ -5,7 +5,7 @@ type: reference
 audience: both
 load: on-demand
 scope: installation
-version: 0.2.0
+version: 0.5.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 
@@ -30,8 +30,8 @@ Not provided by the framework:
 - L6. Office modes (Claude Cowork, Codex Work) may not load these rules and cannot run `python sa.py`. They edit files only; another session commits.
 - L7. Cloud modes (Codex cloud) work on remote copies. They never see the local installation, its rules, or `sa`.
 - L8. The archive lives outside the installation (B1). Claude Code and Codex lock it by the permission settings that `python sa.py sync` writes. Other clients rely on the text of B1 unless the owner applies the fragment from `.agents/docs/adapters.md`.
-- L9. The framework has no automatic memory and no background actions (`automatic_memory = false`). A client may have its own memory; it is not project state. Write state to `handoff.md`.
-- L10. Following these files does not guarantee answer quality, instruction following, or task success. A new model continuing from `handoff.md` may still lose nuance.
+- L9. The framework has no automatic memory and no background actions (`automatic_memory = false`). A client may have its own memory. For project state, use project evidence and the installed memory skill on request.
+- L10. Following these files does not guarantee answer quality, instruction following, or task success. A new model reconstructing work may miss context when project evidence or prior conversations are incomplete.
 - L11. Secrets are protected by not storing them in tracked files and by harness settings. `.gitignore` excludes common secret files; it does not encrypt or back them up.
 - L12. A skill goes through four steps, and clients differ in each: discovery (the client finds the skill), availability (it is offered in the current session), explicit invocation (someone calls it by name), and implicit invocation (the client uses it on its own when a task matches its description). Codex, DeepSeek Harness, and Antigravity read `.agents/skills/` natively; Claude Code reads it through the `.claude/skills/` links. Observed behavior per client is recorded in `compatibility.md`.
 - L13. Treat any skill in `.agents/skills/` as possibly invoked implicitly. Keep an untried skill outside `.agents/skills/` until the owner approves it.

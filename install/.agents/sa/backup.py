@@ -8,7 +8,7 @@ outputs: <dest>/<timestamp>/ with *.bundle, installation.zip, backup-report.txt;
 side_effects: writes only into the destination folder outside the installation
 destructive: false
 requires_owner: false
-version: 0.4.0
+version: 0.5.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """

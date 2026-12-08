@@ -1,8 +1,9 @@
 #!/bin/sh
 set -eu
 cd "$CI_PROJECT_DIR/publish"
-zip=soyuz-apollo-0.6.0-cloud.2.zip
-printf '%s  %s\n' e46c08188e9c539df9467b35a1a97b48a62a4c5b26d9d0f686be042787bf4a06 "$zip" | sha256sum -c -
+python3 materialize-cloud4.py
+zip=soyuz-apollo-0.6.0-cloud.4.zip
+printf '%s  %s\n' 22b9a69ef726044a03edb03decd41034f439e19f489c223dce8622ffa75ae729 "$zip" | sha256sum -c -
 sha256sum -c "$zip.sha256"
 work=$(mktemp -d)
 python3 - "$zip" "$work" <<'PY'
@@ -22,8 +23,11 @@ with zipfile.ZipFile(zip_name) as z:
     assert all(z.read(x) == b"" for x in skeleton)
     assert ".agents/config/instance.toml" not in members
     m = json.loads(z.read("release-manifest.json"))
-    assert m["version"] == "0.6.0-cloud.2"
-    assert m["src"] == "97f0bd2"
+    assert m["version"] == "0.6.0-cloud.4"
+    assert m["src"] == "60224a0"
+    assert ".agents/sa/archive.py" not in members
+    for readme in ("README.md","README.en.md"):
+        assert b"soyuz-apollo-0.6.0-cloud.4.zip" in z.read(readme)
     assert all(hashlib.sha256(z.read(n)).hexdigest() == sha for n,sha in m["kit"].items())
     z.extractall(work)
 print("Manifest, archive and empty project skeleton verified")

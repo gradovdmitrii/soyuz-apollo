@@ -1,13 +1,14 @@
 #!/bin/sh
 set -eu
 cd "$CI_PROJECT_DIR/publish"
-zip=soyuz-apollo-0.6.0-cloud.2.zip
+python3 materialize-cloud4.py
+zip=soyuz-apollo-0.6.0-cloud.4.zip
 manifest="$zip.sha256"
-tag=v0.6.0-cloud.2
+tag=v0.6.0-cloud.4
 releases="$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases"
-registry="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/soyuz-apollo/0.6.0-cloud.2"
+registry="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/soyuz-apollo/0.6.0-cloud.4"
 temp=$(mktemp -d)
-printf '%s  %s\n' e46c08188e9c539df9467b35a1a97b48a62a4c5b26d9d0f686be042787bf4a06 "$zip" | sha256sum -c -
+printf '%s  %s\n' 22b9a69ef726044a03edb03decd41034f439e19f489c223dce8622ffa75ae729 "$zip" | sha256sum -c -
 sha256sum -c "$manifest"
 for asset in "$zip" "$manifest"; do
   code=$(curl --silent --show-error --location --max-time 45 --output "$temp/existing" --write-out '%{http_code}' "$registry/$asset")
@@ -28,7 +29,7 @@ import json, os, sys
 from pathlib import Path
 out, tag, registry, *names = sys.argv[1:]
 description = Path("notes.md").read_text(encoding="utf-8")
-payload = dict(name="Soyuz–Apollo 0.6.0-cloud.2 — тестовый выпуск",
+payload = dict(name="Soyuz–Apollo 0.6.0-cloud.4 — тестовый выпуск",
                tag_name=tag, ref=os.environ["CI_COMMIT_SHA"], description=description,
                assets={"links":[dict(name=n, url=registry+"/"+n, direct_asset_path="/"+n, link_type="package") for n in names]})
 Path(out).write_text(json.dumps(payload),encoding="utf-8")

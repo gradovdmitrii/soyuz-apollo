@@ -1,6 +1,6 @@
 workflow:
   rules:
-    - if: '$CI_PROJECT_ID == "88111466" && $CI_COMMIT_BRANCH == "release/cloud.2"'
+    - if: '$CI_PROJECT_ID == "88111466" && $CI_COMMIT_BRANCH == "release/cloud.4"'
     - when: never
 
 stages:

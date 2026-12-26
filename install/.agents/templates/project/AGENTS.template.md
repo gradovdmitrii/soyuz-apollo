@@ -5,7 +5,7 @@ type: template
 audience: both
 load: on-demand
 scope: project
-version: 0.5.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 

@@ -15,6 +15,8 @@ origin: Soyuz-Apollo Framework | by Claude Code | 2026-11
 
 Find working solutions, standards and known pitfalls before writing code. Research succeeds when it gives the build real ideas and real test cases, even if no package can be reused.
 
+Before searching, turn each user-facing capability into a mechanism, its main failure mode, and English and Chinese search terms. Search for the mechanism (for example, queue redelivery idempotency), not the project or skill name.
+
 ## MUST
 
 - R1. Search by mechanism, not by product name. At least two queries per capability name no product.

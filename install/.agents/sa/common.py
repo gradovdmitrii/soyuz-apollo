@@ -1,14 +1,14 @@
 """
 ---
 name: s-a-common
-description: Shared helpers for S-A-Satellite - root discovery, guard, git runner, passport parser, template renderer, link helpers.
+description: Shared helpers for S-A-Satellite - root discovery, guard, git runner, passport parser, template renderer, link and tree helpers.
 type: script
 inputs: none; imported by the other sa modules
 outputs: none
-side_effects: none on import; write_text, make_link and remove_link change files when called
+side_effects: none on import; write_text, make_link, remove_link and delete_tree change files when called
 destructive: false
 requires_owner: false
-version: 0.5.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """
@@ -16,9 +16,11 @@ origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 from __future__ import annotations
 
 import ast
+import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -27,6 +29,7 @@ from pathlib import Path
 KEBAB = re.compile(r"\.?[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)*")
 SNAKE_PY = re.compile(r"[a-z0-9_]+\.py")
 SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+HYPOTHESIS_JSON = re.compile(r"H-[0-9]{8}-[a-z0-9]+(?:-[a-z0-9]+)*\.json")
 NAME_EXCEPTIONS = {"AGENTS.md", "README.md", "README.en.md", "SKILL.md", "LICENSE", "VERSION"}
 
 ROOT_TEMPLATE = ".agents/templates/root/AGENTS.template.md"
@@ -43,6 +46,8 @@ FENCE = re.compile(r" {0,3}(```|~~~)")
 FIELD = re.compile(r"([A-Za-z][A-Za-z0-9_-]*):(?: (.*))?")
 PROJECT_AREAS = (("projects", "project"), ("system-projects", "system project"))
 TOOL_TRAILERS = "Agent: s-a-satellite\nModel: none\n"
+
+Manifest = dict[str, tuple[str, int, str]]
 
 
 class Refused(Exception):
@@ -319,7 +324,7 @@ def skills(root: Path) -> dict[str, Path]:
             if path.is_dir() and not is_link(path) and (path / "SKILL.md").is_file()}
 
 
-# --- links and walking -----------------------------------------------------
+# --- links, manifests and walking ------------------------------------------
 
 def link_target(path: Path) -> str | None:
     """Target of a symlink or junction; None for anything else."""
@@ -345,13 +350,24 @@ def points_to(link: Path, target: Path) -> bool:
     return os.path.normcase(os.path.normpath(resolved)) == os.path.normcase(os.path.normpath(target))
 
 
+def decode_console(data: bytes) -> str:
+    """Decode Windows cmd/OS output cleanly using OEM codepage when available."""
+    for encoding in (("oem", "utf-8") if os.name == "nt" else ("utf-8",)):
+        try:
+            return data.decode(encoding)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return data.decode("utf-8", "replace")
+
+
 def make_link(link: Path, target: Path) -> None:
     link.parent.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
         proc = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
                               capture_output=True, stdin=subprocess.DEVNULL)
         if proc.returncode:
-            raise RuntimeError(f"mklink /J failed for {link}")
+            detail = " ".join(decode_console(proc.stderr + proc.stdout).split()) or "unknown OS error"
+            raise RuntimeError(f"mklink /J failed for {link} (exit {proc.returncode}): {detail}")
     else:
         os.symlink(target, link, target_is_directory=True)
 
@@ -389,3 +405,41 @@ def walk(folder: Path, skip: tuple[str, ...] = (".git",),
             yield from walk(path, skip, keep)
         else:
             yield path, "file"
+
+
+def folder_manifest(top: Path) -> Manifest:
+    """Relative path -> (kind, size, SHA-256 or link target) for top and everything below it, links not followed."""
+    entries = [(top, "file")] if not top.is_dir() else list(walk(top, skip=()))
+    result: Manifest = {}
+    for path, kind in entries:
+        key = "" if path == top else path.relative_to(top).as_posix()
+        if kind == "file":
+            with open(path, "rb") as handle:
+                result[key] = (kind, path.stat().st_size, hashlib.file_digest(handle, "sha256").hexdigest())
+        else:
+            target = (link_target(path) or "") if kind == "link" else ""
+            result[key] = (kind, 0, target)
+    return result
+
+
+def delete_tree(source: Path) -> None:
+    """Delete a file or directory tree without following links; read-only files are made writable."""
+    if not source.is_dir():
+        _unlink(source)
+        return
+    for path, kind in reversed(list(walk(source, skip=()))):
+        if kind == "link":
+            remove_link(path)
+        elif kind == "dir":
+            path.rmdir()
+        else:
+            _unlink(path)
+    source.rmdir()
+
+
+def _unlink(path: Path) -> None:
+    try:
+        path.unlink()
+    except PermissionError:
+        os.chmod(path, stat.S_IWRITE)
+        path.unlink()

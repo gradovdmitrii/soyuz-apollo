@@ -17,8 +17,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import fnmatch
 import json
+import stat
 from pathlib import Path
 import subprocess
+import sys
 import time
 from typing import Any, Callable
 
@@ -47,12 +49,14 @@ def dest_for(target: str, slug: str) -> Path:
     target = (target or "").strip()
     if target == "system":
         return core.install_root() / ".agents" / "skills" / slug
+    if target == "library":
+        return core.install_root() / "system-projects" / "skill-library" / "skills" / slug
     if target.startswith("project:"):
         name = target[len("project:"):]
         if not core.SLUG_RE.match(name):
             raise core.SmError(f"invalid project name {name!r} in target: use kebab-case ASCII")
         return core.install_root() / "projects" / name / ".agents" / "skills" / slug
-    raise core.SmError(f"invalid target {target!r}: use project:<name> or system")
+    raise core.SmError(f"invalid target {target!r}: use library, project:<name> or system")
 
 
 def _rel(path: Path) -> str:
@@ -61,6 +65,32 @@ def _rel(path: Path) -> str:
         return path.resolve().relative_to(core.install_root()).as_posix()
     except ValueError:
         return path.resolve().as_posix()
+
+
+def _linked(path: Path) -> bool:
+    """Treat symlinks and Windows reparse points (including junctions) as links."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+
+
+def guard_path(path: Path) -> None:
+    root = core.install_root().resolve()
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        raise core.SmError("promotion or retirement path is outside the installation") from None
+    current = root
+    for part in relative.parts:
+        current /= part
+        if _linked(current):
+            raise core.SmError(f"promotion or retirement path component is linked: {current.name}")
+    if not path.resolve().is_relative_to(root):
+        raise core.SmError("promotion or retirement path resolves outside the installation")
 
 
 # ---------- git status (injectable) ----------
@@ -211,8 +241,11 @@ def build_plan(slug: str, to: str | None = None, git_status: GitStatusFn | None 
         raise core.SmError(f"state.json of {slug!r} has no valid draft number")
     target = to or state.get("target")
     if not target:
-        raise core.SmError("no install target: pass --to project:<name> or --to system")
+        raise core.SmError("no install target: choose library, project:<name> or system")
+    if state.get("target") == "trial" or target == "trial":
+        raise core.SmError("trial target never installs; run manual-test on the draft")
     dest = dest_for(target, slug)
+    guard_path(dest)
     if dest.exists() and not dest.is_dir():
         raise core.SmError(f"destination exists and is not a folder: {_rel(dest)}")
     source = core.draft_package(slug, draft)
@@ -246,6 +279,14 @@ def build_plan(slug: str, to: str | None = None, git_status: GitStatusFn | None 
         name = target[len("project:"):]
         if not (core.install_root() / "projects" / name / "AGENTS.md").is_file():
             needs.append(f"python sa.py init {name}")
+    if target == "library":
+        sphere = core.install_root() / "system-projects" / "skill-library"
+        if not (sphere / "AGENTS.md").is_file():
+            needs.append("python sa.py init --system skill-library")
+        if not (core.install_root() / ".agents" / "sa" / "library.py").is_file():
+            needs.append("a Station with the Skill Library catalog command")
+        if not dest.resolve().is_relative_to(core.install_root().resolve()):
+            raise core.SmError("library skill points outside the installation")
     overwrites = sum(1 for f in files if f["action"] == "overwrite")
     if overwrites and _find_repo(dest) is None:
         needs.append(f"put {dest_rel} under Git and commit it: dest is not in a Git repo, "
@@ -253,6 +294,8 @@ def build_plan(slug: str, to: str | None = None, git_status: GitStatusFn | None 
     after: list[str] = []
     commit = (f'python sa.py commit {dest_rel} -m "Install {slug} draft-{draft}" '
               f"--agent <harness> --model <model>")
+    if target == "library":
+        commit = commit.replace(f"{dest_rel} -m", f"{dest_rel} system-projects/skill-library/index.md -m")
     if target == "system":
         after.append("python sa.py sync")
         commit += " --core"
@@ -524,10 +567,64 @@ def _roll_back(dest: Path, journal: _Journal) -> list[str]:
     return problems
 
 
+def _sync_library() -> None:
+    root = core.install_root()
+    result = subprocess.run([sys.executable, "-B", str(root / "sa.py"), "library", "sync"],
+                            cwd=root, capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", timeout=30, check=False)
+    if result.returncode:
+        msg = (result.stderr or result.stdout).strip().splitlines()
+        raise core.SmError("library index sync failed: " + (msg[-1] if msg else str(result.returncode)))
+
+
+def cmd_retire(slug: str, apply: bool = False, plan_hash: str | None = None,
+               owner: str | None = None) -> int:
+    """Retire a clean library skill by moving it to a recoverable directory in the same library."""
+    dest = dest_for("library", slug)
+    sphere = dest.parent.parent
+    retired = sphere / "retired" / slug
+    guard_path(dest)
+    guard_path(retired)
+    if not dest.is_dir() or not (dest / "SKILL.md").is_file():
+        raise core.SmError(f"no library skill {slug!r}")
+    if any(_linked(p) for p in dest.rglob("*")):
+        raise core.SmError("retirement requires a self-contained package without links")
+    if retired.exists() or retired.is_symlink():
+        raise core.SmError(f"retired package {_rel(retired)} already exists; never overwrite")
+    if _find_repo(dest) is None:
+        raise core.SmError("retirement requires the library repository; commit the live package first")
+    if git_status([dest]):
+        raise core.SmError("retirement requires a clean library package; review or commit changes first")
+    current = _plan_hash(_rel(dest), 0, core.tree_hash(dest), [{"retired": _rel(retired)}])
+    _out(f"RETIRE PLAN {_rel(dest)} -> {_rel(retired)} | {current}")
+    if not apply:
+        return 0
+    _check_owner_quote(owner)
+    if current != plan_hash:
+        raise core.SmError("retire plan changed; show the new plan to the owner")
+    guard_path(dest)
+    guard_path(retired)
+    retired.parent.mkdir(exist_ok=True)
+    dest.rename(retired)
+    try:
+        _sync_library()
+    except (OSError, subprocess.SubprocessError, core.SmError) as exc:
+        retired.rename(dest)
+        try:
+            _sync_library()
+        except (OSError, subprocess.SubprocessError, core.SmError) as rollback:
+            raise core.SmError(f"retire failed: package restored but library index needs recovery ({rollback})") from exc
+        raise core.SmError("retire failed and the package was restored") from exc
+    _out(f"RETIRED {slug}; recoverable at {_rel(retired)}")
+    return 0
+
+
 def _apply(slug: str, plan: dict[str, Any], state: dict[str, Any], owner: str) -> int:
     source = core.draft_package(slug, plan["draft"])
     dest = dest_for(plan["target"], slug)
     todo = [f for f in plan["files"] if f["action"] != "same"]
+    for item in plan["files"]:
+        guard_path(dest / item["path"])
     folder = _backup_folder(slug)
     journal = _Journal()
     backup: str | None = None
@@ -536,6 +633,9 @@ def _apply(slug: str, plan: dict[str, Any], state: dict[str, Any], owner: str) -
         _back_up(todo, dest, folder, journal)
         _swap(todo, dest, journal)
         # The receipt is the commit point: if it cannot be written, the install is rolled back like any other failure.
+        if plan["target"] == "library":
+            journal.current = "library index sync"
+            _sync_library()
         journal.current = "promote-apply receipt"
         backup = _rel(folder) if journal.backups else None
         core.append_receipt(slug, "promote-apply", {
@@ -555,6 +655,11 @@ def _apply(slug: str, plan: dict[str, Any], state: dict[str, Any], owner: str) -
         else:
             reason = f"{journal.current}: {type(exc).__name__}: {exc}"
         problems = _roll_back(dest, journal)
+        if plan["target"] == "library":
+            try:
+                _sync_library()
+            except (OSError, subprocess.SubprocessError, core.SmError) as sync_exc:
+                problems.append(f"library index restoration: {sync_exc}")
         backup = _rel(folder) if folder.exists() else None
         unrecorded = ""
         try:

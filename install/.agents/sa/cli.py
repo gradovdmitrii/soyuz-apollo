@@ -1,14 +1,14 @@
 """
 ---
 name: s-a-cli
-description: Command-line dispatcher for S-A-Satellite - parses arguments, runs one of init, sync, doctor, commit, backup, archive, and maps errors to exit codes.
+description: Command-line dispatcher for S-A-Satellite - parses arguments, runs one of init, sync, doctor, commit, backup, library, port status, and maps errors to exit codes.
 type: script
 inputs: command line of python sa.py
 outputs: command output on stdout, refusals and errors on stderr; exit 0 ok, 1 refused or checks failed, 2 unexpected error
 side_effects: those of the chosen command
 destructive: false
 requires_owner: false
-version: 0.5.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """
@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse
 import traceback
 
-from . import archive, backup, commit, common, doctor, init, sync
+from . import backup, commit, common, doctor, init, library, port, sync
 from .common import Refused
 
 
@@ -35,7 +35,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--system", action="store_true", help="create the project in system-projects/")
     p.add_argument("--adopt", action="store_true",
                    help="take over an existing project folder with its own .git; changes no files (owner command)")
-    p = commands.add_parser("sync", parents=[shared], help="regenerate AGENTS.md files, .claude/skills links and client adapters")
+    p = commands.add_parser("sync", parents=[shared],
+                            help="regenerate AGENTS.md files, .claude/skills links, skill-library index and adapters")
     p.add_argument("--force", action="store_true", help="overwrite a root AGENTS.md that has no generated marker")
     p = commands.add_parser("doctor", parents=[shared], help="check the installation; read-only")
     p.add_argument("--deep", metavar="NAME",
@@ -50,12 +51,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--core", action="store_true", help="allow a commit in the core repository .agents/")
     p = commands.add_parser("backup", parents=[shared], help="bundle every repository and zip the installation")
     p.add_argument("--dest", help="destination folder outside the installation")
-    p = commands.add_parser("archive", parents=[shared], help="move a project or file to the archive (owner command)")
+    p = commands.add_parser("library", parents=[shared],
+                            help="manage the applied skill library (system-projects/skill-library/)")
     actions = p.add_subparsers(dest="action", required=True, metavar="<action>")
-    q = actions.add_parser("add", parents=[shared], help="copy and verify; with --remove delete the original")
-    q.add_argument("path", help="project folder or file inside the installation")
-    q.add_argument("--remove", action="store_true", help="delete the original after the copy is verified")
-    actions.add_parser("list", parents=[shared], help="print the top-level names in the archive")
+    actions.add_parser("sync", parents=[shared], help="regenerate index.md and pinned Markdown bookmarks")
+    actions.add_parser("list", parents=[shared], help="list applied skills in system-projects/skill-library/")
+    q = actions.add_parser("pin", parents=[shared], help="pin a skill and generate a Markdown bookmark")
+    q.add_argument("slug", help="applied skill folder name")
+    q = actions.add_parser("unpin", parents=[shared], help="unpin a skill and remove its generated bookmark")
+    q.add_argument("slug", help="applied skill folder name")
+    q = actions.add_parser("status", parents=[shared], help="set a skill's status in the library index")
+    q.add_argument("slug", help="applied skill folder name")
+    q.add_argument("value", choices=library.VALID_STATUS, help="status value")
+    p = commands.add_parser("port", parents=[shared], help="inspect the Station port; read-only")
+    actions = p.add_subparsers(dest="action", required=True, metavar="<action>")
+    q = actions.add_parser("status", parents=[shared], help="list inbox/outbox and declared parcel statuses")
+    q.add_argument("--json", action="store_true", help="print the portable snapshot as JSON")
     return parser
 
 
@@ -75,8 +86,18 @@ def main(argv: list[str] | None = None) -> int:
             return doctor.run(root, args.deep)
         if args.command == "commit":
             return commit.run(root, args.paths, args.message, args.agent, args.model, args.co_author, args.core)
-        if args.command == "archive":
-            return archive.run_add(root, args.path, args.remove) if args.action == "add" else archive.run_list(root)
+        if args.command == "port":
+            return port.run(root, args.json)
+        if args.command == "library":
+            if args.action == "sync":
+                return library.run_sync(root)
+            if args.action == "list":
+                return library.run_list(root)
+            if args.action == "pin":
+                return library.run_pin(root, args.slug, True)
+            if args.action == "unpin":
+                return library.run_pin(root, args.slug, False)
+            return library.run_status(root, args.slug, args.value)
         return backup.run(root, args.dest)
     except Refused as exc:
         common.say(str(exc), err=True)

@@ -6,9 +6,9 @@ metadata:
   audience: agent
   load: on-demand
   scope: installation
-  version: 0.5.0
+  version: 0.6.0-cloud.3
   origin: Soyuz-Apollo Framework | by Codex | 2026-11
-  revision: 0.3.0
+  revision: 0.4.0
 ---
 
 # [S-A] Неваляшка
@@ -31,12 +31,15 @@ Recover one project's work after a pause, including work split across sessions o
 2. Inventory actual project files and discover the accumulated and historical local chronicles with `scripts/project_sources.py`. Use `--chronicle` for an additional project-specific source. Read the artifacts behind important claims, including Git history if available.
 3. Compare the available chronicle with the selected working copy. Search notes, changes and reports for work after the last entry.
 4. For missing history, locate sessions by project, task, date, client or link. Ask for missing pointers and use the bundled session parser.
-5. Reconstruct significant steps in order. Attribute decisions to visible owner messages, execution to results, and present state to current files. Keep parallel tasks identifiable.
-6. Use “Как шла работа” and “Что уточнить”. Give a sourced timeline, current state, next step, and questions that affect continuation.
-7. Execute the next step when authorized and supported by evidence. For explicit recording, use the internal records guide and report the saved path.
+5. Read the chronicle index and current volume first. Use --full only when historical evidence is needed.
+6. Reconstruct significant steps in order. Attribute decisions to visible owner messages, execution to results, and present state to current files. Keep parallel tasks identifiable.
+7. Use “Как шла работа” and “Что уточнить”. Give a sourced timeline, current state, next step, and questions that affect continuation.
+8. Execute the next step when authorized and supported by evidence. For explicit recording, use the internal records guide and report the saved path.
 
 ## DEFAULT
 
+- Use `_installation` only for an explicitly requested installation-wide chronicle.
+- Report a chronicle saved only when the writer returns `verified: true`.
 - Use an explicit invocation. While the current session is working, the skill adds no recurring task to maintain memory.
 - Use one project's authorized sources. Use its accumulator directory for new records when the accumulator exists. In older installations use the project-local destination reported by the writer.
 - Respect the project's rules and established workflow.

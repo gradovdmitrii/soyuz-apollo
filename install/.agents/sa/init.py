@@ -1,14 +1,14 @@
 """
 ---
 name: s-a-init
-description: Prepares a fresh installation (core repository, instance.toml, workspace folders), creates a new project repository from the templates, or adopts an existing project repository.
+description: Prepares a fresh installation (core repository, instance.toml, workspace folders, default system spheres), creates a new project repository from the templates, or adopts an existing project repository.
 type: script
 inputs: optional project name (kebab-case), --system, --adopt
 outputs: created or adopted paths and commit hashes on stdout; exit 0 ok, 1 refused, 2 error
 side_effects: creates folders and files; git init, soyuz-apollo.managed and local Git settings, a first commit in .agents/ or in the new project; runs sync; removes package-only files update.py and release-manifest.json after a successful fresh install; --adopt writes only the project's .git/config
 destructive: false
 requires_owner: false
-version: 0.5.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """
@@ -20,13 +20,14 @@ import os
 import re
 from pathlib import Path
 
-from . import common, ownership, sync
+from . import common, library, ownership, sync
 from .common import Refused, say
 
 WORKSPACE = ("projects", "system-projects", "port/inbox", "port/outbox", "port/large-files")
 REPO_FILES = (".gitignore", ".gitattributes", ".editorconfig")
 PACKAGE_ONLY = ("update.py", "release-manifest.json")
 SKILL_MACHINE = "skill-machine"
+SKILL_LIBRARY = "skill-library"
 
 
 def is_package_file(path: Path) -> bool:
@@ -94,6 +95,8 @@ def run_installation(root: Path) -> int:
     if code == 0:
         if SKILL_MACHINE in common.skills(root) and not os.path.lexists(root / "system-projects" / SKILL_MACHINE):
             code = run_project(root, SKILL_MACHINE, system=True)
+        if code == 0 and not os.path.lexists(root / "system-projects" / SKILL_LIBRARY):
+            code = run_project(root, SKILL_LIBRARY, system=True)
         if code == 0:
             clean_package_files(root)
     for item in created:
@@ -140,6 +143,18 @@ def run_project(root: Path, name: str, system: bool, adopt: bool = False) -> int
 - Project skills: Use the system skill in `../../.agents/skills/skill-machine/`.
 """
         files["runs/.gitkeep"] = ""
+    elif system and name == SKILL_LIBRARY:
+        header, _, _ = files["AGENTS.md"].partition("\n# Local rules\n")
+        files["AGENTS.md"] = header + """
+# Local rules
+
+- Purpose: Store applied (non-system) skills and their cross-platform Markdown navigation index.
+- Done when: Installed applied skills are self-contained under `skills/<slug>/` and listed in `index.md`.
+- Results: Store packages in `skills/<slug>/`, generated index in `index.md`, optional Markdown bookmarks in `pinned/`, and scratch files in `tmp/`.
+- Project skills: None; `skills/<slug>/` holds shared applied skills for projects in this installation.
+"""
+        files["skills/.gitkeep"] = ""
+        files[library.INDEX_FILE] = library.render_index([])
     for file_name in REPO_FILES:
         text = common.read_text(templates / f"{file_name[1:]}.template")
         files[file_name] = common.split_passport(text)[1].replace("\r\n", "\n")

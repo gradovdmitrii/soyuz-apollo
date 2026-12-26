@@ -6,9 +6,9 @@ metadata:
   audience: agent
   load: on-demand
   scope: installation
-  version: 0.5.0
+  version: 0.6.0-cloud.3
   origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-11
-  revision: 0.1.0-draft.7
+  revision: 0.1.0-draft.8
 ---
 
 # [S-A] Skill Machine
@@ -41,7 +41,8 @@ Discuss a recurring task with the owner and, when asked to build, turn it into a
 ## STEPS
 
 1. **Resume.** Use `sm.py status` and `sm.py next <slug>`. Read the journal and the brief when available.
-2. **Start.** Use `sm.py new <slug> --brainstorm` for discussion or `sm.py new <slug>` for an explicit build request. For an existing skill, add `--kind service`.
+2. **Start.** Use `sm.py new <slug> --brainstorm` to discuss or `sm.py new <slug>` to build.
+   Use `--kind service` for existing skills; a closed run reopens as a new draft and keeps its receipts.
 3. **Brainstorm.** Compare realistic designs and ask focused questions. Keep intent, constraints, alternatives, decisions and open questions in the Brainstorm section of `journal.md`.
 4. **Leave brainstorm.** Stay here while discussing designs or checking evidence. When the owner asks to build, run `sm.py done <slug> --owner "<exact instruction to start building>"`.
 5. **Brief.** Carry the agreed goal and constraints from the journal into `brief.md`. Use the owner's words where they matter. Show the capabilities, limits, install target, and acceptance scenario. Wait for confirmation.
@@ -49,17 +50,21 @@ Discuss a recurring task with the owner and, when asked to build, turn it into a
 7. **Research (new builds).** Follow `references/research.md`. Probe every candidate link with `sm.py probe <slug> <url>`. Show the approaches and wait for the choice.
 8. **Cases.** Follow `references/cases.md`. Turn the research battle scars and the owner's examples into cases.
 9. **Build.** Write `revisions/draft-N/<slug>/` per `references/sphere-model.md`, with `README.md` and `agents/openai.yaml`.
-10. **Verify.** Run `sm.py test <slug>`. Run the scenario cases in a clean context and write `trials/draft-N/trial.md` with a verdict per case.
-11. **Install.** Show the results and the `sm.py promote <slug>` plan. Once the owner names the install, run `promote --apply` with his words.
+10. **Verify.** Run `sm.py test <slug>` and test scenarios in a clean context.
+    In `trials/draft-N/trial.md`, record case verdicts and a Session ID for independent trials.
+11. **Install.** Skip promotion for `trial`. For other targets, show the results and the `sm.py promote <slug>` plan.
+    Once the owner names the install, run `promote --apply` with their words.
 12. **Manual test.** Run `sm.py manual-test <slug>`, complete its `TODO` lines, give it to the owner, and record the answer with `--result`.
 13. **Cumulative delivery checklist.** Verify the data destination, writing, and reading in a fresh chat. Use a test project.
 14. **Close.** Record the outcome, evidence and any open delivery items in `journal.md`. Offer the exact `python sa.py commit <paths> -m <summary> --agent <harness> --model <model>` command.
 
 ## DEFAULT
 
-- A skill for one subject area installs into `projects/<name>/.agents/skills/<slug>/`. A skill for the whole OS installs into `.agents/skills/<slug>/`.
+- Use target `project:<name>` for one project, `library` for reusable applied skills, or `system` for the OS itself.
+- Target `trial` stays in the run's draft and is never installed.
+- Library installs regenerate the catalog. Preview with `sm.py retire <slug>` before requesting permission to retire a library skill.
 - Run records stay in `system-projects/skill-machine/runs/<slug>/`. Continue from `next` and the journal.
-- A cumulative skill owns its working data. Its data destination and read/write check belong in the final delivery checklist. Report missing or unverified items in the journal and keep them open.
+- A cumulative skill owns its working data. Record its approved Data location in the brief, and write/read evidence or exact owner deferral in manual-test.md. Report missing or unverified items in the journal and keep them open.
 - Service runs skip research unless the owner asks for it (`--research`).
 - New skills ship with explicit invocation. Add auto-triggering only after real use.
 
@@ -87,4 +92,4 @@ Discuss a recurring task with the owner and, when asked to build, turn it into a
 - `references/sphere-model.md` - classification, package layout and [S-A] naming. If missing: follow `.agents/docs/glossary.md` and ask the owner before creating any project.
 - `scripts/sm.py` and `scripts/smlib/` - the run driver, shipped in this package. Run records go to `system-projects/skill-machine/runs/`. If missing: stop and tell the owner; never run without it.
 - `.agents/docs/standard.md` - file format rules. If missing: keep the draft staged and list the pending format checks.
-- `.agents/AGENTS.md` - operating manual. If missing: apply the loaded boundaries B1-B9 and report the gap.
+- `.agents/AGENTS.md` - operating manual. If missing: apply the loaded boundaries B2-B9 and report the gap.

@@ -8,7 +8,7 @@ outputs: <dest>/<timestamp>/ with *.bundle, installation.zip, backup-report.txt;
 side_effects: writes only into the destination folder outside the installation
 destructive: false
 requires_owner: false
-version: 0.5.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """
@@ -22,8 +22,6 @@ from pathlib import Path
 
 from . import common
 from .common import Refused, say
-
-NOTE = "The archive lives outside the installation and is not included."
 
 
 def run(root: Path, dest_arg: str | None) -> int:
@@ -57,14 +55,13 @@ def run(root: Path, dest_arg: str | None) -> int:
     files, links, skipped_tmp, errors = write_zip(root, out / "installation.zip")
     size = (out / "installation.zip").stat().st_size
     say(f"zip installation.zip: {files} files, {size} bytes, {len(links)} links skipped")
-    lines += ["", f"Archive: installation.zip, {size} bytes, {files} files", "Skipped links:"]
+    lines += ["", f"Zip: installation.zip, {size} bytes, {files} files", "Skipped links:"]
     lines += [f"  {link}" for link in links] or ["  none"]
     lines.append("Skipped project tmp directories:")
     lines += [f"  {name}" for name in skipped_tmp] or ["  none"]
     if errors:
         lines += ["Unreadable files (not in the zip):"] + [f"  {error}" for error in errors]
         say(f"WARN {len(errors)} unreadable files were left out; see backup-report.txt")
-    lines += ["", NOTE]
     common.write_text(out / "backup-report.txt", "\n".join(lines) + "\n")
     say(f"backup: {out}")
     return 1 if failed else 0
@@ -102,14 +99,14 @@ def write_zip(root: Path, target: Path) -> tuple[int, list[str], list[str], list
             return False
         return True
 
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, allowZip64=True, strict_timestamps=False) as archive:
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, allowZip64=True, strict_timestamps=False) as bundle_zip:
         for path, kind in common.walk(root, skip=("__pycache__",), keep=keep):
             name = common.rel(root, path)
             if kind == "link":
                 links.append(name)
                 continue
             try:
-                archive.write(path, name + "/" if kind == "dir" else name)
+                bundle_zip.write(path, name + "/" if kind == "dir" else name)
             except OSError as exc:
                 errors.append(f"{name}: {exc.strerror or exc}")
                 continue

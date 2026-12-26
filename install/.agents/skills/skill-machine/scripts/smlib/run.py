@@ -1,7 +1,7 @@
 """
 ---
 name: skill-machine-run
-description: Run conductor of Skill Machine draft.7 for new, next, done and status.
+description: Run conductor of Skill Machine draft.8 for new, next, done and status.
 type: script
 inputs: run slug; kind, target, research and brainstorm flags for new; owner words and manual-test result for done; a checker callable for the build gate; trials/draft-N/trial.md (Label line and | Case | Verdict | Note | table) for the verify gate
 outputs: ASCII console blocks; exit codes 0 ok, 1 gate failure or STOP, 2 refusal (SmError) or state mismatch
@@ -21,13 +21,13 @@ import re
 import shutil
 from typing import Any, Callable
 
-from . import core
+from . import core, promote
 
 SM = "python -B .agents/skills/skill-machine/scripts/sm.py"
 OWNER_ARG = '--owner "<owner words>"'
 RESUME_ARG = '--resume "<owner words>"'
-TARGET_RE = re.compile(r"^(project:[a-z0-9]+(?:-[a-z0-9]+)*|system)$")
-TARGET_TODO = "TODO: project:<kebab-name> or system"
+TARGET_RE = re.compile(r"^(project:[a-z0-9]+(?:-[a-z0-9]+)*|system|library|trial)$")
+TARGET_TODO = "TODO: trial, library, project:<kebab-name> or system"
 CJK_RE = re.compile(r"[一-鿿]")
 COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
 SEPARATOR_CELL_RE = re.compile(r":?-{2,}:?")
@@ -36,7 +36,7 @@ TRIAL_LABELS = ("independent", "context-independent", "fixture")
 VERDICTS = ("pass", "fail", "n/a")
 # Note cells that do not give a reason for n/a.
 PLACEHOLDER_NOTES = ("-", "--", "...", "?", "n/a", "na", "none", "no", "tbd", "todo", "skip", "skipped", "nothing", "no reason")
-TRIAL_FORMAT = ("one line 'Label: independent|context-independent|fixture', then one table | Case | Verdict | Note | "
+TRIAL_FORMAT = ("one line 'Label: independent|context-independent|fixture' and 'Session ID:' for separate trials, then one table | Case | Verdict | Note | "
                 "with exactly one row per scenario case; Verdict is pass, fail or n/a (n/a needs the reason in Note); "
                 "SKIP is not proof")
 MISMATCH_MSG = "STATE MISMATCH: state.json or receipts.jsonl was edited by hand. Report to the owner."
@@ -160,6 +160,8 @@ def _next_stage(state: dict[str, Any], stage: str) -> str:
     nxt = stages[stages.index(stage) + 1]
     if nxt == "research" and not _research_applies(state):
         nxt = "cases"
+    if nxt == "install" and state.get("target") == "trial":
+        nxt = "manual-test"
     return nxt
 
 
@@ -234,7 +236,12 @@ def _state_consistent(slug: str, state: dict[str, Any]) -> bool:
     records = _chain_records(slug)
     if records is None:
         return False
-    brainstorm_started = any(r.get("kind") == "brainstorm-start" for r in records)
+    brainstorm_started = False
+    for receipt in records:
+        if receipt.get("kind") == "brainstorm-start":
+            brainstorm_started = True
+        elif receipt.get("kind") == "gate" and receipt.get("result") == "SERVICE":
+            brainstorm_started = receipt.get("to") == core.BRAINSTORM
     if brainstorm_started != (state.get(core.BRAINSTORM) is True):
         return False
     facts = _chain_facts(records, state["draft"])
@@ -374,7 +381,7 @@ def _gate_brief(slug: str, state: dict[str, Any], owner: str | None) -> tuple[li
     target = _first_value(sections.get("Target", ""))
     if target and not core.has_todo(target):
         if not TARGET_RE.match(target):
-            errs.append(f"brief.md: Target must be 'project:<kebab-name>' or 'system', got '{target}'")
+            errs.append(f"brief.md: Target must be trial, library, project:<kebab-name> or system, got '{target}'")
         elif state.get("target") and state["target"] != target:
             errs.append(f"brief.md: Target '{target}' differs from the run target '{state['target']}'")
         elif not state.get("target"):
@@ -587,6 +594,12 @@ def _trial_label_error(text: str) -> str | None:
     word = value.split()[0].lower() if value else ""
     if word not in TRIAL_LABELS:
         return f"trial.md: bad label '{value}': write exactly one of independent, context-independent, fixture"
+    if word != "fixture":
+        ids = re.findall(r"^[ \t]*Session ID:[ \t]*(.*)$", text, flags=re.I | re.M)
+        ident = _clean_cell(ids[0]) if len(ids) == 1 else ""
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{2,127}", ident)
+                or ident.lower() in {"todo", "none", "unknown", "placeholder", "fixture"}):
+            return "trial.md: independent trial requires one real 'Session ID:' for the separate session or subagent"
     return None
 
 
@@ -653,6 +666,8 @@ def _trial_errors(slug: str, n: int) -> tuple[list[str], int]:
     missing = [name for name in scenarios if name not in seen]
     if missing:
         errs.append(f"trial.md: no row for scenario case(s): {', '.join(missing)}")
+    if scenarios and not passed and not missing:
+        errs.append("trial.md: at least one scenario must pass (all n/a is not proof)")
     return errs, passed
 
 
@@ -721,6 +736,57 @@ def _gate_install(slug: str, state: dict[str, Any], owner: str | None) -> tuple[
     return errs, updates
 
 
+def _real_evidence(value: str) -> bool:
+    return bool(value.strip() and value.strip().lower() not in
+                {"-", "yes", "ok", "pass", "none", "unknown", "n/a", "pending"} and not core.has_todo(value))
+
+
+def _delivery_errors(slug: str, text: str, owner: str | None) -> list[str]:
+    brief = _brief_sections(slug)
+    if not re.search(r"(?<![\w-])cumulative(?![\w-])", brief.get("Class", ""), re.I):
+        return []
+    location = _first_value(brief.get("Data location", ""))
+    if not _real_evidence(location):
+        return ["cumulative skill: confirm Data location in brief.md before closing"]
+    section = core.md_sections(text).get("Delivery evidence", "")
+    evidence = dict(re.findall(r"(?m)^[ \t]*(Data location|Write evidence|Read evidence|Deferred by owner):[ \t]*(.+)$",
+                               section))
+    if owner and evidence.get("Deferred by owner", "").strip() == owner:
+        return []
+    if evidence.get("Data location", "").strip() != location:
+        return ["cumulative skill: Delivery evidence must confirm the same Data location as brief.md"]
+    if not all(_real_evidence(evidence.get(key, "")) for key in ("Write evidence", "Read evidence")):
+        return ["cumulative skill: supply write and fresh-chat read evidence or exact owner deferral"]
+    return []
+
+
+def _installed_error(slug: str, state: dict[str, Any]) -> str | None:
+    if state.get("target") == "trial":
+        return None
+    draft, verified = state["draft"], state.get("verified_hash")
+    installed = state.get("installed") or {}
+    if not verified or not isinstance(installed, dict) or installed.get("draft") != draft:
+        return "cannot close: no installation of the verified draft"
+    receipts = core.find_receipts(slug, "promote-apply", draft=draft, package_hash=verified)
+    if not receipts:
+        return "cannot close: no promotion receipt for the verified hash"
+    dest_text = installed.get("dest")
+    if not isinstance(dest_text, str) or receipts[-1].get("dest") != dest_text:
+        return "cannot close: live destination does not match the promotion receipt"
+    dest = core.install_root() / dest_text
+    if not dest.resolve().is_relative_to(core.install_root().resolve()) or not (dest / "SKILL.md").is_file():
+        return "cannot close: promoted package is missing or outside the installation"
+    source = core.draft_package(slug, draft)
+    expected = {q.relative_to(source): q for q in source.rglob("*")
+                if q.is_file() and core.is_package_file(q.relative_to(source))}
+    actual = {q.relative_to(dest): q for q in dest.rglob("*")
+              if q.is_file() and core.is_package_file(q.relative_to(dest))}
+    if expected.keys() != actual.keys() or any(actual[key].is_symlink() or
+            core.sha256_file(expected[key]) != core.sha256_file(actual[key]) for key in expected):
+        return "cannot close: live package differs from the verified draft"
+    return None
+
+
 def _gate_manual(slug: str, state: dict[str, Any], owner: str | None, result: str | None) -> tuple[list[str], dict[str, Any]]:
     n = state["draft"]
     errs: list[str] = []
@@ -734,6 +800,11 @@ def _gate_manual(slug: str, state: dict[str, Any], owner: str | None, result: st
         todo = _todo_error("manual-test.md", text, "complete the steps")
         if todo:
             errs.append(todo)
+    if result == "pass":
+        errs.extend(_delivery_errors(slug, text or "", owner))
+        installed = _installed_error(slug, state)
+        if installed:
+            errs.append(installed)
     if not core.find_receipts(slug, "manual-test", draft=n):
         errs.append(f"no manual-test receipt for draft-{n}: run {SM} manual-test {slug}")
     if not owner:
@@ -814,7 +885,7 @@ def _stage_plan(slug: str, state: dict[str, Any]) -> tuple[list[str], str, str, 
                     "Show the brief to the owner in their language; ask them to confirm or correct it."]
         else:
             todo = [f"Fill {run}/brief.md: Outcome, Sample input, Class, Capabilities (bullets), Invocation, "
-                    "Target (project:<kebab-name> or system). Delete every TODO line.",
+                    "Target (trial, library, project:<kebab-name> or system). Delete every TODO line.",
                     "Optional: Basis (an approach the owner already chose), Data location, Dependencies.",
                     "Show the brief to the owner in their language; ask them to confirm or correct it."]
         return (todo, f"{done} {OWNER_ARG}", "Confirm the brief. Pass their exact words with --owner.",
@@ -1021,10 +1092,14 @@ def cmd_new(slug: str, kind: str = "new", target: str | None = None, research: b
     if kind not in core.KINDS:
         raise core.SmError(f"invalid kind {kind!r}: one of {', '.join(core.KINDS)}")
     if target is not None and not TARGET_RE.match(target):
-        raise core.SmError(f"invalid target {target!r}: use project:<kebab-name> or system")
+        raise core.SmError(f"invalid target {target!r}: use trial, library, project:<kebab-name> or system")
     _require_project()
     rd = core.run_dir(slug)
     if core.has_state(slug):
+        if kind == "service":
+            state = _load(slug)
+            if state["stage"] == "closed":
+                return _reopen_service(slug, state, target, bool(research), brainstorm)
         raise core.SmError(f"run {slug} already has state.json: use '{SM} next {slug}'")
     orphan = _orphan_receipts_error(slug)
     if orphan:
@@ -1066,6 +1141,51 @@ def cmd_new(slug: str, kind: str = "new", target: str | None = None, research: b
     _say()
     cmd_next(slug)
     return 0
+
+
+def _reopen_service(slug: str, state: dict[str, Any], target: str | None,
+                    research: bool, brainstorm: bool) -> int:
+    old = state["draft"]
+    if core.latest_draft(slug) != old or not (core.draft_package(slug, old) / "SKILL.md").is_file():
+        raise core.SmError("cannot reopen: the last closed draft is missing or a newer draft already exists")
+    target = target or state.get("target")
+    folder = core.run_dir(slug)
+    prior = folder / "trials" / f"draft-{old}" / "service-record"
+    for name in ("brief.md", "research.md", "manual-test.md"):
+        path = folder / name
+        if path.is_file():
+            snapshot = prior / name
+            if snapshot.exists() and snapshot.read_bytes() != path.read_bytes():
+                raise core.SmError(f"cannot reopen: nonmatching snapshot for {name}")
+            if not snapshot.exists():
+                snapshot.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, snapshot)
+    old_fields = _brief_sections(slug)
+    brief = _brief_text(slug, "service", target)
+    if re.search(r"(?<![\w-])cumulative(?![\w-])", old_fields.get("Class", ""), re.I):
+        brief = re.sub(r"(?m)(^## Class\s*\n\s*)<!-- Optional for service runs. -->",
+                       r"\1cumulative", brief)
+        loc = _first_value(old_fields.get("Data location", ""))
+        if loc:
+            brief = re.sub(r"(?ms)^## Data location\s*\n.*?(?=^## |\Z)",
+                           "", brief).rstrip() + f"\n\n## Data location\n\n{loc}\n"
+    core.write_text_atomic(folder / "brief.md", brief)
+    if research:
+        core.write_text_atomic(folder / "research.md", _template("research.md", slug))
+    if brainstorm:
+        _prepare_brainstorm_journal(slug, [], [])
+    state.update(kind="service", target=target, research=research)
+    state.pop(core.BRAINSTORM, None)
+    if brainstorm:
+        state[core.BRAINSTORM] = True
+    state.pop("installed", None)
+    entry = core.BRAINSTORM if brainstorm else "brief"
+    _move(state, entry, old + 1, "SERVICE")
+    core.append_receipt(slug, "gate", {"stage": "closed", "result": "SERVICE", "draft": old,
+                                      "to": entry, "to_draft": old + 1}, state)
+    core.save_state(slug, state)
+    _say(f"SERVICE {slug}: draft-{old} closed -> draft-{old + 1} {entry}; prior receipts preserved")
+    return cmd_next(slug)
 
 
 # ---------- done ----------
@@ -1130,6 +1250,13 @@ def cmd_done(slug: str, owner: str | None = None, result: str | None = None, che
             to = _next_stage(state, stage)
             _move(state, to, n, "PASS")
             notes.append(f"GATE PASS {stage} -> {to}")
+            if (stage, to) in {("brainstorm", "brief"), ("research", "cases"),
+                               ("verify", "install"), ("verify", "manual-test"), ("manual-test", "closed")}:
+                if to == "closed":
+                    notes.append(f"MILESTONE: run {slug} is complete; you can safely close this chat.")
+                else:
+                    notes.append(f"MILESTONE: stage {stage} closed on disk; "
+                                 f"start a fresh chat with: {SM} next {slug}.")
         if to == "build":
             copied = _copy_prev_draft(slug, state["draft"])
             if copied:
@@ -1160,6 +1287,14 @@ def cmd_done(slug: str, owner: str | None = None, result: str | None = None, che
         gate_receipt["verified_cases_hash"] = state.get("verified_cases_hash")
     core.append_receipt(slug, "gate", gate_receipt, state)
     core.save_state(slug, state)
+    if to == "closed":
+        try:
+            paths = promote.git_status([core.run_dir(slug)])
+            if paths:
+                notes.append(f'UNCOMMITTED RUN: python sa.py commit "{_rel(core.run_dir(slug))}" '
+                             f'-m "Close {slug} draft-{n}" --agent <harness> --model <model>')
+        except core.SmError as exc:
+            notes.append(f"UNVERIFIED Git status for run: {exc}")
     for line in notes:
         _say(line)
     _say()

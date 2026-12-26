@@ -23,9 +23,14 @@ Keep source material and durable records in their authorized locations.
 
 | Path relative to the selected records directory | Data |
 |---|---|
-| `chronicle/chats/<chat-id>.md` | Dated Markdown events with a stable number, author and source. Existing entries can be read. A requested append adds only new event blocks. |
+| `chronicle/current.md` | Active events with stable IDs, session identifiers and source attribution. |
+| `chronicle/index.md` | Links, date ranges, event counts and short topic summaries for sealed volumes. |
+| `chronicle/archive/vol-NNN-YYYY-MM-DD-to-YYYY-MM-DD.md` | Sealed volumes; the writer never overwrites them. |
+| `chronicle/chats/<chat-id>.md` | Earlier chat records kept intact; use full inventory to locate them. |
 | `hypotheses/H-YYYYMMDD-<suffix>.json` | One proposed claim with citation, future test, stop rule and source metadata. A new record requires a free ID. |
 
 For a project with canonical route `<kind>/<name>`, the default records directory is `system-projects/nevalyashka/memory/<kind>/<name>/`, where `<kind>` is `projects` or `system-projects`. When the accumulator sphere exists, the first authorized write creates the necessary directories for that project. Reads include existing accumulated and project-local chronicle files and leave them intact.
+
+The installation-wide chronicle is separate: `system-projects/nevalyashka/memory/_installation/chronicle/`. Its CLI scope is `_installation` and it does not accept hypotheses or an alternate destination.
 
 The scripts report `records_directory` and `records_mode`. The mode is `accumulator` for the shared destination, `local-fallback` for installations without the accumulator sphere, or `explicit` when a write uses an authorized `--records` directory. Bridge manifests report the scope of each local export.

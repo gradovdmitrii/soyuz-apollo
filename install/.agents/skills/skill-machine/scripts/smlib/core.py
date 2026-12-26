@@ -92,6 +92,8 @@ def runtime_venv(target: str | None, slug: str) -> Path | None:
         return None
     if target == "system":
         return install_root() / "system-projects" / slug / ".venv"
+    if target == "library":
+        return install_root() / "system-projects" / "skill-library" / ".venv"
     if target.startswith("project:"):
         return install_root() / "projects" / target.split(":", 1)[1] / ".venv"
     return None

@@ -21,7 +21,7 @@ Source for runs/<slug>/brief.md, the order brief. sm.py new strips this frame an
 <!--
 Order brief. sm.py done checks this file: keep the headings exactly, replace or delete every TODO line.
 Required for new/light runs: Outcome, Sample input, Class, Capabilities, Invocation, Target. Service runs: Outcome, Target.
-Basis, Data location and Dependencies are optional and may stay empty.
+Basis and Dependencies are optional; Data location is required to close a cumulative skill.
 -->
 
 ## Outcome
@@ -46,7 +46,7 @@ TODO: how the owner calls the skill (exact phrase or command).
 <!-- Optional. An approach or source the owner already chose. If filled, the research stage does not stop for an owner choice. -->
 
 ## Data location
-<!-- Optional. For a cumulative project skill, note the owner-approved data destination when known. Otherwise describe where inputs and results live, if useful. -->
+<!-- Optional. For a cumulative skill, record the owner-approved data destination before manual-test can close. Otherwise describe where inputs and results live, if useful. -->
 
 ## Dependencies
 <!-- Optional. Scripts inside the skill package use the standard library only; a third-party library needs the owner's consent written here. Helper scripts in tmp/{{slug}}/ may use any library. -->

@@ -347,6 +347,9 @@ def _setup_line(slug: str, state: dict[str, Any], lab: dict[str, str]) -> str:
 def _where(slug: str, state: dict[str, Any], brief_target: str, lab: dict[str, str]) -> tuple[str, Path]:
     """Text for 'Where the skill is' and the package path used for {pkg} in commands."""
     draft = state["draft"]
+    if state.get("target") == "trial":
+        path = core.draft_package(slug, draft)
+        return f"Trial draft (not installed): {_code(_show(path))}", path
     installed = state.get("installed")
     if isinstance(installed, dict) and installed.get("dest"):
         dest = str(installed["dest"])
@@ -380,6 +383,13 @@ def _delivery_checklist(slug: str, target: str, brief: dict[str, str], lab: dict
         f"- [ ] {lab['delivery_read']}",
         "",
         lab["delivery_journal"],
+        "",
+        "## Delivery evidence",
+        "",
+        "Data location: " + (" ".join(_brief_section(brief, "Data location").split()) or "pending"),
+        "Write evidence: pending",
+        "Read evidence: pending",
+        "<!-- To defer, add 'Deferred by owner:' with the owner's exact words. -->",
         "",
         "",
     ))

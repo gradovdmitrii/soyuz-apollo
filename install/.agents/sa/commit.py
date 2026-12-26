@@ -8,7 +8,7 @@ outputs: <repo> <short hash> <summary> on stdout; exit 0 ok, 1 refused or nothin
 side_effects: git add and git commit in one repository
 destructive: false
 requires_owner: false
-version: 0.5.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """

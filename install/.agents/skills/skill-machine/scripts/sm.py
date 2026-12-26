@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from urllib.parse import unquote
 import re
 import subprocess
 import sys
@@ -46,7 +47,6 @@ KEBAB_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 DEV_WORDS_RE = re.compile(r"\b(trial|draft|candidate|development)\b", re.IGNORECASE)
 B9_VER_RE = re.compile(r"Framework:\s*Soyuz-Apollo\s*\(c\)\s*\d{4}\s*\[([^\]]+)\]")
 BOUNDARY_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
-    ("archive", re.compile(r"\barchive\b", re.IGNORECASE), "B1"),
     ("secret", re.compile(r"\bsecrets?\b", re.IGNORECASE), "B3"),
     ("commit", re.compile(r"\bcommit\b", re.IGNORECASE), "B4"),
     ("push", re.compile(r"\bpush\b", re.IGNORECASE), "B4"),
@@ -196,18 +196,38 @@ def check_encoding(path: Path, rel: str, findings: list[dict[str, Any]]) -> str 
         return None
 
 
-def check_links(md_path: Path, base_root: Path, text: str, findings: list[dict[str, Any]]) -> None:
+def check_links(md_path: Path, base_root: Path, text: str, findings: list[dict[str, Any]],
+                confined: bool = False) -> None:
     rel = md_path.relative_to(base_root).as_posix()
     for lineno, line in strip_fenced_blocks(text.splitlines()):
         clean_line = re.sub(r"`[^`]+`", "", line)
-        for match in re.finditer(r"!?\[[^\]]*\]\(([^)]+)\)", clean_line):
-            target = match.group(1).strip()
-            if not target or target.startswith(("http://", "https://", "mailto:", "#", "file://")):
+        targets = re.findall(r"!?\[[^\]]*\]\(([^)]+)\)", clean_line)
+        reference = re.match(r"^ {0,3}\[[^\]]+\]:\s*(.+)", clean_line)
+        if reference:
+            targets.append(reference.group(1))
+        for raw in targets:
+            raw = raw.strip()
+            if raw.startswith("<") and ">" in raw:
+                raw = raw[1:raw.index(">")]
+            else:
+                raw = raw.split(maxsplit=1)[0] if raw else ""
+            target = unquote(raw)
+            if not target or target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            if confined and re.match(r"(?i)^(?:file:|[a-z]:|[/\\])", target.lstrip("<")):
+                findings.append({"level": "FAIL", "rule": "V13", "file": f"{rel}:{lineno}",
+                                 "message": f"Nonportable absolute file link: {target}"})
+                continue
+            if target.startswith("file://"):
                 continue
             target_clean = target.split("#", 1)[0].split("?", 1)[0].strip()
             if not target_clean or "<" in target_clean or ">" in target_clean:
                 continue
-            resolved = (md_path.parent / target_clean).resolve()
+            resolved = (md_path.parent / target_clean.replace("\\", "/")).resolve()
+            if confined and not resolved.is_relative_to(base_root.resolve()):
+                findings.append({"level": "FAIL", "rule": "V13", "file": f"{rel}:{lineno}",
+                                 "message": f"File link leaves package: {target}"})
+                continue
             if not resolved.exists():
                 findings.append({
                     "level": "FAIL",
@@ -215,6 +235,25 @@ def check_links(md_path: Path, base_root: Path, text: str, findings: list[dict[s
                     "file": f"{rel}:{lineno}",
                     "message": f"Broken relative link: {target}",
                 })
+
+
+EXTERNAL_PACKAGE_PATH = re.compile(
+    r"""(?im)(?<![\w/:.])(?:[a-z]:[/\\](?=[a-z0-9_.-])|\\\\[a-z0-9_.-]+[\\/]|"""
+    r"""/(?:home|users|opt|workspace|tmp|var|mnt|etc|srv|usr|root)/(?=[a-z0-9_.-]))"""
+)
+RELATIVE_ESCAPE = re.compile(r"""(?:['"`])((?:\.\.[/\\])+[^\s'"`<>]+)""")
+
+
+def check_portability(path: Path, package: Path, text: str, findings: list[dict[str, Any]]) -> None:
+    rel = path.relative_to(package).as_posix()
+    for lineno, line in enumerate(text.splitlines(), 1):
+        match = EXTERNAL_PACKAGE_PATH.search(line)
+        escaped = next((ref for ref in RELATIVE_ESCAPE.findall(line)
+                        if not (path.parent / ref.replace("\\", "/")).resolve().is_relative_to(package.resolve())),
+                       None)
+        if match or escaped:
+            findings.append({"level": "FAIL", "rule": "V13", "file": f"{rel}:{lineno}",
+                             "message": "Package refers to a fixed absolute or escaping relative path"})
 
 
 def check_python_script(
@@ -384,6 +423,10 @@ def check_target(
     readme_h1: str | None = None
     for path in pkg_files:
         rel = path.relative_to(package_dir).as_posix()
+        if path.is_symlink() and not path.resolve().is_relative_to(package_dir.resolve()):
+            findings.append({"level": "FAIL", "rule": "V13", "file": rel,
+                             "message": "Linked file resolves outside package"})
+            continue
         if path.suffix.lower() in TEXT_SUFFIXES:
             text = check_encoding(path, rel, findings)
             if text is None:
@@ -391,6 +434,10 @@ def check_target(
         else:
             continue
 
+        if not self_mode:
+            check_portability(path, package_dir, text, findings)
+        if path.suffix.lower() == ".md":
+            check_links(path, package_dir, text, findings, confined=not self_mode)
         scan_secrets(rel, text, findings)
         boundary_hits.extend(scan_boundaries(path, rel, text))
 
@@ -406,7 +453,6 @@ def check_target(
                 })
 
         if path.name == "SKILL.md" and path.parent == package_dir:
-            check_links(path, package_dir, text, findings)
             parsed = parse_frontmatter(text)
             if parsed is None:
                 findings.append({"level": "FAIL", "rule": "S3", "file": rel, "message": "Missing S3 frontmatter passport"})
@@ -516,7 +562,6 @@ def check_target(
                                 })
 
         elif path.suffix.lower() == ".md":
-            check_links(path, package_dir, text, findings)
             parsed = parse_frontmatter(text)
             if parsed is None:
                 findings.append({"level": "FAIL", "rule": "S2/SP19", "file": rel, "message": "Missing S2 frontmatter passport"})
@@ -898,7 +943,7 @@ def main() -> int:
     p_new = sub.add_parser("new", help="Start a run from templates, or adopt an existing run folder for a service cycle.")
     p_new.add_argument("slug")
     p_new.add_argument("--kind", choices=list(core.KINDS), default="new")
-    p_new.add_argument("--target", help="project:<name> or system")
+    p_new.add_argument("--target", help="trial, library, project:<name> or system")
     p_new.add_argument("--research", action="store_true", default=None, help="Service run: include the research stage")
     p_new.add_argument("--brainstorm", action="store_true", help="Discuss the skill before starting the brief")
 
@@ -919,10 +964,16 @@ def main() -> int:
 
     p_promote = sub.add_parser("promote", help="Show the install plan; with --apply, install the verified draft.")
     p_promote.add_argument("slug")
-    p_promote.add_argument("--to", help="project:<name> or system (default: the brief target)")
+    p_promote.add_argument("--to", help="library, project:<name> or system (default: the brief target)")
     p_promote.add_argument("--apply", action="store_true")
     p_promote.add_argument("--plan", dest="plan_hash")
     p_promote.add_argument("--owner", help="The owner's words naming the install")
+
+    p_retire = sub.add_parser("retire", help="Plan retirement of a library skill; apply needs its plan and owner words.")
+    p_retire.add_argument("slug")
+    p_retire.add_argument("--apply", action="store_true")
+    p_retire.add_argument("--plan", dest="plan_hash")
+    p_retire.add_argument("--owner")
 
     p_manual = sub.add_parser("manual-test", help="Write the owner's manual test instruction for the current draft.")
     p_manual.add_argument("slug")
@@ -963,6 +1014,9 @@ def main() -> int:
         if args.command == "promote":
             from smlib import promote
             return promote.cmd_promote(args.slug, to=args.to, apply=args.apply, plan_hash=args.plan_hash, owner=args.owner)
+        if args.command == "retire":
+            from smlib import promote
+            return promote.cmd_retire(args.slug, apply=args.apply, plan_hash=args.plan_hash, owner=args.owner)
         if args.command == "manual-test":
             from smlib import manual
             return manual.cmd_manual_test(args.slug, lang=args.lang, force=args.force)

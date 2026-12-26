@@ -31,6 +31,8 @@ python -B <package>/scripts/project_sources.py <installation-root> projects/<nam
 python -B <package>/scripts/project_sources.py <installation-root> projects/<name> --chronicle system-projects/chronicle/projects/<name>
 ```
 
+By default the inventory skips noise folders, summarizes top-level folders with more than 50 files, and caps the general list at 100 entries. Pass `--full` to expand scoped paths and discover earlier chronicles; noise and protected paths remain excluded. For an explicitly requested installation-wide chronicle, use `_installation` in place of the project route.
+
 The helper returns relative paths for files, known chronicle entries, and unreadable entries, plus `records_directory` and `records_mode` for the default storage destination. It inventories names without opening file contents. It skips protected and runtime directories and does not follow directory links. Use file reads to establish actual evidence after inspecting the result. A Git worktree points to its own checkout state; compare branch, history, path and file content when a conversation came from another checkout.
 
 The inventory combines the project's accumulated chronicles and earlier local files under `chronicle/chats/`, `chronicle.md`, `docs/chronicle.md`, `летопись.md`, and `docs/летопись.md`. Supply `--chronicle` for an additional file or directory inside the project, its accumulator directory, or a legacy shared namespace under `system-projects/<sphere>/<kind>/<name>/`. Use the project rules or the owner's link to establish that route. Ask for a link only if it would resolve a real gap.

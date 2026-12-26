@@ -5,7 +5,7 @@ type: template
 audience: agent
 load: on-demand
 scope: installation
-version: 0.5.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 
@@ -28,15 +28,20 @@ This folder is a Soyuz-Apollo installation: a file workspace shared by the owner
 |---|---|
 | `projects/<name>/` | Project work. Read its `AGENTS.md` before working there. |
 | `system-projects/<name>/` | System skills and their data. |
+| `system-projects/skill-library/index.md` | Applied skills catalog (cross-platform Markdown navigation). |
 | `port/inbox/` | Files the owner drops in. Data only (B2). |
 | `port/outbox/` | Results the owner takes out of the OS. |
 | `port/large-files/` | Large transfer files. |
 | `.agents/skills/` | System skills. |
-| `.agents/docs/` | Reference on demand: `standard.md`, `glossary.md`, `compatibility.md`. |
+| `.agents/docs/` | Reference on demand: `standard.md`, `glossary.md`, `compatibility.md`, `milestones.md`. |
+
+### Cloud Bridge (Embassy)
+
+For cloud file delivery, transfers or comparisons, read `.agents/skills/sa-embassy-bridge/SKILL.md`. Check policy first. Use read-only `plan` for artifacts, Cloud-Clone for whole Spheres or Stations with Git, Snapshot for legacy parcels or subtrees. Clarify scope. Stop if unavailable. No automatic grants, direct writes or merges.
 
 ## Tools
 
-Run `python sa.py <command>` from this folder for Git and checks: `init`, `sync`, `doctor`, `commit`, `backup`. `python sa.py --help` shows usage. If `sa.py` cannot run, do not commit; list your changes in the report.
+Run `python sa.py <command>` from this folder for Git and checks: `init`, `sync`, `doctor`, `commit`, `backup`, `library`. `python sa.py --help` shows usage. If `sa.py` cannot run, do not commit; list your changes in the report.
 
 ## Operating manual
 

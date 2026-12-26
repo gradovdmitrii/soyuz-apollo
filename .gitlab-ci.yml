@@ -1,24 +1,33 @@
 workflow:
   rules:
-    - if: '$CI_PROJECT_ID == "88111466" && $CI_COMMIT_BRANCH == "release/cloud.4"'
+    - if: '$CI_PROJECT_ID == "88111466" && $CI_COMMIT_BRANCH == "release/cloud-santa-rc3"'
     - when: never
 
 stages:
   - verify
   - publish
 
-verify_cloud_candidate:
+verify_cloud_santa:
   stage: verify
   image: alpine:3.22
   script:
     - apk add --no-cache python3 git
-    - sh publish/verify-kit.sh
+    - python3 -B publish/verify-kit.py
+    - |
+      set -eu
+      work=$(mktemp -d)
+      python3 -m zipfile -e publish/soyuz-apollo-0.6.1-rc.3.zip "$work"
+      cd "$work"
+      export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=Fixture GIT_CONFIG_KEY_1=user.email GIT_CONFIG_VALUE_1=fixture@localhost
+      python3 -B sa.py init
+      python3 -B sa.py doctor
+      python3 -B -m unittest discover -s .agents/skills/sa-embassy-bridge/tests
 
-publish_verified_candidate:
+publish_verified_cloud_santa:
   stage: publish
   image: alpine:3.22
   needs:
-    - verify_cloud_candidate
+    - verify_cloud_santa
   script:
     - apk add --no-cache ca-certificates curl python3
     - sh publish/publish-kit.sh

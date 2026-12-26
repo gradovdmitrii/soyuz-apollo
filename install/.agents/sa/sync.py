@@ -1,14 +1,14 @@
 """
 ---
 name: s-a-sync
-description: Regenerates the root AGENTS.md, the generated project headers, the .claude/skills links, and the client permission adapters from .agents/; changes only what S-A manages (STANDARD S13).
+description: Regenerates the root AGENTS.md, the generated project headers, the .claude/skills links, the skill-library index, and the client permission adapters from .agents/; changes only what S-A manages (STANDARD S13).
 type: script
 inputs: --force (overwrite a root AGENTS.md that has no generated marker)
 outputs: changed paths or "no changes" on stdout, WARN lines for owner content left unchanged; exit 0 ok, 1 refused, 2 error
-side_effects: writes root AGENTS.md, project headers, .claude/settings.json, .codex/config.toml, .codex/rules/s-a.rules; creates, repairs and removes managed links in .claude/skills/; a repair replaces a link that still points at the old folder after a move or copy, or an exact copy of the skill left by a copy tool
+side_effects: writes root AGENTS.md, project headers, .claude/settings.json, .codex/config.toml, .codex/rules/s-a.rules, and system-projects/skill-library/index.md (plus pinned bookmarks); creates, repairs and removes managed links in .claude/skills/
 destructive: false
 requires_owner: false
-version: 0.5.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """
@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from . import adapters, archive, common, ownership, policy
+from . import adapters, common, library, ownership, policy
 from .common import Refused, say
 
 
@@ -32,12 +32,13 @@ def run(root: Path, force: bool = False, guarded: bool = False) -> int:
     if ownership.state(root, target) not in ownership.WRITABLE and not force:
         raise Refused("AGENTS.md has no generated marker line, so it may be hand-written; nothing was changed. "
                       "Move its rules to .agents/ or a project, then run: python sa.py sync --force")
-    texts = adapters.render(root, policy.load(root), policy.archive(root)[0])
+    texts = adapters.render(root, policy.load(root))
     changed = []
     if write_if_changed(target, common.render_root(root)):
         changed.append("AGENTS.md")
     changed += sync_headers(root)
     changed += sync_links(root)
+    changed += library.sync_library(root)
     changed += sync_adapters(root, texts)
     for path in changed:
         say(f"changed: {path}")
@@ -88,7 +89,7 @@ def sync_links(root: Path) -> list[str]:
         if displaced(root, link):
             common.remove_link(link)
         elif is_copy(root, link, skill):
-            archive.delete(link)
+            common.delete_tree(link)
         elif found != ownership.ABSENT:
             what = "an owner link" if common.is_link(link) else "a real file or folder"
             say(f"WARN {common.rel(root, link)}: {what} is in the way; left unchanged")
@@ -147,8 +148,8 @@ def is_copy(root: Path, folder: Path, skill: Path) -> bool:
     if common.is_link(folder) or not folder.is_dir() or ownership.blocked(root, folder):
         return False
     try:
-        found = archive.manifest(folder)
-        return found == archive.manifest(skill) and all(kind != "link" for kind, _, _ in found.values())
+        found = common.folder_manifest(folder)
+        return found == common.folder_manifest(skill) and all(kind != "link" for kind, _, _ in found.values())
     except OSError:
         return False
 

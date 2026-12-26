@@ -7,5 +7,4 @@ owner = ""
 automatic_memory = false  # placeholder: the framework has no automatic memory yet
 
 [paths]
-archive = ""  # absolute path outside the installation; empty = <installation>-archive next to it
 backup = ""   # absolute path for `python sa.py backup`; empty = <installation>-backup next to it

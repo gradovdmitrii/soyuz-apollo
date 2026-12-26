@@ -1,14 +1,14 @@
 """
 ---
 name: s-a-doctor
-description: Check an installation, including generated files, repositories, passports and document sections. Check project content with --deep.
+description: Check an installation, including generated files, repositories, skill-library navigation, passports and document sections. Check project content with --deep.
 type: script
 inputs: optional project name for --deep (content checks inside that project)
 outputs: one line per finding and a summary with INCOMPLETE if Git checks were skipped; exit 1 for any ERROR, otherwise 0
 side_effects: none; never creates, changes or deletes files (git runs with --no-optional-locks)
 destructive: false
 requires_owner: false
-version: 0.5.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """
@@ -23,7 +23,7 @@ import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from . import adapters, common, ownership, policy
+from . import adapters, common, library, ownership, policy
 from .common import Refused, say
 
 LEVELS = ("ERROR", "WARN", "INFO")
@@ -47,6 +47,7 @@ COMMENT = re.compile(r"<!--.*?-->", re.S)
 BUDGETS = {"AGENTS.md": 4096, ".agents/AGENTS.md": 6144}
 PROJECT_BUDGET = 6144
 SKILL_LINES = 500
+UPDATE_BACKUP_WARN_LIMIT = 3
 SECTION_ORDER = ("Purpose", "MUST", "ROUTES", "STEPS", "DEFAULT", "EXAMPLES", "IF UNSURE", "REFERENCES")
 PROCEDURE_SECTIONS = (("Purpose", "STEPS", "EXAMPLES", "IF UNSURE"), ("MUST", "DEFAULT", "REFERENCES"))
 # Required and optional H2 sections (S4).
@@ -106,6 +107,8 @@ def run(root: Path, deep: str | None = None) -> int:
     check_generated(report, root)
     check_adapters(report, root)
     check_adapter_scope(report, root)
+    check_library(report, root)
+    check_update_backups(report, root)
     check_tree(report, root, deep_folders)
     if git_found:
         check_repositories(report, root)
@@ -178,19 +181,13 @@ def check_generated(report: Report, root: Path) -> None:
 
 
 def check_adapters(report: Report, root: Path) -> None:
-    """POLICY, ARCHIVE, and each client adapter: missing, owner content, or differing from a fresh render."""
-    rules = archive = None
+    """POLICY and each client adapter: missing, owner content, or differing from a fresh render."""
+    rules = None
     try:
         rules = policy.load(root)
     except policy.PolicyError as exc:
         report.add("ERROR", "POLICY", exc.path, exc.problem)
-    try:
-        archive, configured = policy.archive(root)
-        if not configured:
-            report.add("INFO", "ARCHIVE", policy.INSTANCE, f"paths.archive is empty; using default {archive}")
-    except policy.PolicyError as exc:
-        report.add("ERROR", "ARCHIVE", exc.path, exc.problem)
-    fresh = adapters.render(root, rules, archive) if rules is not None and archive is not None else {}
+    fresh = adapters.render(root, rules) if rules is not None else {}
     for name in adapters.PATHS:
         found = ownership.state(root, root / name)
         if found == ownership.ABSENT:
@@ -200,6 +197,56 @@ def check_adapters(report: Report, root: Path) -> None:
                        + adapters.OWNER_HINT[name])
         elif name in fresh and (root / name).read_bytes() != fresh[name].encode("utf-8"):
             report.add("ERROR", "GEN-STALE", name, "differs from a fresh render; run: python sa.py sync")
+
+
+def check_library(report: Report, root: Path) -> None:
+    """Check generated index.md and pinned Markdown bookmarks when system-projects/skill-library/ exists."""
+    sphere = library.sphere_dir(root)
+    if not sphere.is_dir() or common.is_link(sphere):
+        return
+    try:
+        entries = library.discover(root)
+    except Refused as exc:
+        report.add("ERROR", "LIBRARY", f"{library.SPHERE}/{library.CATALOG_FILE}", str(exc))
+        return
+    index_path = sphere / library.INDEX_FILE
+    index_rel = f"{library.SPHERE}/{library.INDEX_FILE}"
+    found = ownership.state(root, index_path)
+    if found == ownership.ABSENT:
+        report.add("WARN", "LIBRARY-INDEX", index_rel, "missing; run: python sa.py library sync")
+    elif found == ownership.GENERATED:
+        fresh = library.render_index(entries)
+        if index_path.read_bytes() != fresh.encode("utf-8"):
+            report.add("ERROR", "GEN-STALE", index_rel, "differs from a fresh render; run: python sa.py library sync")
+    bookmarks = library.expected_bookmarks(entries)
+    pinned_dir = sphere / library.PINNED_DIR
+    for name, text in sorted(bookmarks.items()):
+        target = pinned_dir / name
+        rel_name = f"{library.SPHERE}/{library.PINNED_DIR}/{name}"
+        state = ownership.state(root, target)
+        if state == ownership.ABSENT:
+            report.add("WARN", "LIBRARY-BOOKMARK", rel_name, "missing; run: python sa.py library sync")
+        elif state == ownership.GENERATED and target.read_bytes() != text.encode("utf-8"):
+            report.add("ERROR", "GEN-STALE", rel_name, "differs from a fresh render; run: python sa.py library sync")
+    if pinned_dir.is_dir() and not common.is_link(pinned_dir):
+        for existing in sorted(pinned_dir.iterdir()):
+            if existing.name in bookmarks or existing.suffix != ".md" or not existing.is_file():
+                continue
+            if ownership.state(root, existing) == ownership.GENERATED:
+                report.add("WARN", "LIBRARY-BOOKMARK", f"{library.SPHERE}/{library.PINNED_DIR}/{existing.name}",
+                           "stale bookmark; run: python sa.py library sync")
+
+
+def check_update_backups(report: Report, root: Path) -> None:
+    """Warn when too many rollback folders accumulate under .agents/update-backup/."""
+    base = root / ".agents" / "update-backup"
+    if not base.is_dir() or common.is_link(base):
+        return
+    folders = [entry for entry in base.iterdir() if entry.is_dir() and not common.is_link(entry)]
+    if len(folders) > UPDATE_BACKUP_WARN_LIMIT:
+        report.add("WARN", "UPDATE-BACKUP", ".agents/update-backup",
+                   f"{len(folders)} rollback folders accumulated (limit {UPDATE_BACKUP_WARN_LIMIT}); "
+                   "keep the latest applied folder and remove older ones you no longer need")
 
 
 def check_adapter_scope(report: Report, root: Path) -> None:
@@ -307,7 +354,7 @@ def check_tree(report: Report, root: Path, deep: list[Path] | None = None) -> No
         if kind != "dir" and name.lower() in FORBIDDEN:
             report.add("WARN" if area == "port" else "ERROR", "FORBIDDEN", rel,
                        "overrides AGENTS.md in some clients; move its rules into AGENTS.md and delete it")
-        if needs_name_check(parts, kind, suffix) and not valid_name(name):
+        if needs_name_check(parts, kind, suffix) and not valid_name(name, parts, kind):
             report.add("ERROR", "NAME", rel, "name is not kebab-case ASCII (STANDARD S7)")
         elif in_project and not name.isascii():
             content_names += 1
@@ -359,7 +406,10 @@ def needs_name_check(parts: tuple[str, ...], kind: str, suffix: str) -> bool:
             or (kind != "dir" and suffix in SCRIPT_EXT and area != "port"))
 
 
-def valid_name(name: str) -> bool:
+def valid_name(name: str, parts: tuple[str, ...] = (), kind: str = "file") -> bool:
+    if (kind == "file" and len(parts) >= 2 and parts[-2] == "hypotheses"
+            and common.HYPOTHESIS_JSON.fullmatch(name) is not None):
+        return True
     return (name in common.NAME_EXCEPTIONS or name.replace(".template", "", 1) in common.NAME_EXCEPTIONS
             or common.KEBAB.fullmatch(name) is not None or common.SNAKE_PY.fullmatch(name) is not None)
 

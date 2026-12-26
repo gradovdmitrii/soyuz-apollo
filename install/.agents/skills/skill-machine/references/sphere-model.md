@@ -26,8 +26,8 @@ Decide where a skill lives and build its package so every client shows it the sa
 | `system` | Package in `.agents/skills/<slug>/`. No project. | Package in `.agents/skills/<slug>/`, records in `system-projects/<slug>/`. |
 | `project` | Package in `projects/<name>/.agents/skills/<slug>/`. | Same package path, records in an owner-approved project. |
 
-- SP2. In the brief, include the word `cumulative` in `Class` when a skill needs earlier records. Set `Target` to `project:<name>` or `system`. For a project skill with cumulative data, record the owner-approved data route in `Data location` when known.
-- SP3. The final delivery checklist covers the data destination and an explicit write followed by a read in a fresh chat. Create a missing project with the normal `python sa.py init` command after owner authorization. Record any outstanding item in the run journal. Package installation and test gates are independent of this checklist.
+- SP2. In the brief, include the word `cumulative` in `Class` when a skill needs earlier records. Set `Target` to `trial`, `library`, `project:<name>`, or `system`. Record the owner-approved data route in `Data location` for cumulative skills.
+- SP3. The final delivery checklist covers the data destination and an explicit write followed by a read in a fresh chat. Create a missing project with the normal `python sa.py init` command after owner authorization. Record any outstanding item in the run journal. Closure requires write/read evidence or an explicit owner deferral; the manual-case verdict remains separate.
 
 ### Package
 
@@ -43,11 +43,15 @@ Decide where a skill lives and build its package so every client shows it the sa
 - SP10. Start the H1 of both `SKILL.md` and `README.md` with `# [S-A] <Title>`.
 - SP11. Set `origin` to the real author of each file (for example `by Codex` or `by Claude Code`). Mark adapted third-party work as an adaptation.
 
-### Discovery in S-A 0.4.0
+### Discovery
 
-- SP12. `python sa.py sync` links only `.agents/skills/` into `.claude/skills/`. A project skill needs explicit invocation in Claude Code; say so in the manual test.
+- SP12. `python sa.py sync` links only `.agents/skills/` into `.claude/skills/`. Open library skills through their Markdown index. A project skill needs explicit invocation in Claude Code.
 
 ## EXAMPLES
+
+- **Trial.** Keep the verified draft in its run; pass the manual test without installing it.
+- **Library.** Promote a reusable applied skill to `system-projects/skill-library/skills/<slug>/`; the index refreshes on apply.
+- **Retire.** Use `sm.py retire <slug>` to preview the plan. With an owner-approved hash, `--apply --plan <hash> --owner "<exact words>"` moves the clean package to the library's recoverable `retired/` folder.
 
 - **Package layout.**
 

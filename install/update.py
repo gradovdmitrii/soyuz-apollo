@@ -5,10 +5,10 @@ description: Updates a Soyuz-Apollo installation in place from the unpacked rele
 type: script
 inputs: plan --target DIR, apply --target DIR [--conflicts replace|keep], rollback --target DIR, verify --zip FILE
 outputs: one fact per line on stdout; exit 0 ok, 1 refused with nothing changed, 2 rolled back automatically or unexpected error, 3 applied with problems, 4 restore failed
-side_effects: apply and rollback lock the installation, replace, add and delete release files (with --conflicts replace also extra files in a skill folder the release ships), write .agents/update-backup/ and one line in .agents/.git/info/exclude, run sa.py sync and doctor, provision the Skill Machine workspace if absent, commit the core repository; plan and verify write nothing
+side_effects: apply and rollback lock the installation and remove the lock file on exit, run a Windows junction preflight when needed, replace, add and delete release files (with --conflicts replace also extra files in a skill folder the release ships), write .agents/update-backup/ and one line in .agents/.git/info/exclude, run sa.py sync and doctor, provision default system workspaces (skill-machine, skill-library) if absent, commit the core repository; plan and verify write nothing
 destructive: false
 requires_owner: true
-version: 0.3.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-11
 ---
 """
@@ -28,6 +28,7 @@ import os  # noqa: E402
 import re  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
+import tempfile  # noqa: E402
 import zipfile  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
@@ -37,8 +38,10 @@ PACKAGE = Path(__file__).resolve().parent
 MANIFEST = "release-manifest.json"
 KIT_ROOT = ("sa.py", "LICENSE", ".ignore", "README.md", "README.en.md")
 BACKUP = "update-backup"
+BACKUP_WARN_LIMIT = 3
 PROTECTED = (".agents/.git/", ".agents/config/instance.toml", f".agents/{BACKUP}/")
 SKILLS = ".agents/skills/"
+LIBRARY_MODULE = ".agents/sa/library.py"
 TOOL_TRAILERS = "Agent: s-a-satellite\nModel: none\n"
 TMP_SUFFIX = ".sa-update-tmp"
 NOT_A_FILE = "not-a-file"
@@ -62,6 +65,16 @@ def say(text: str = "") -> None:
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def decode_console(data: bytes) -> str:
+    """Decode Windows console output cleanly using OEM codepage when available."""
+    for encoding in (("oem", "utf-8") if os.name == "nt" else ("utf-8",)):
+        try:
+            return data.decode(encoding)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return data.decode("utf-8", "replace")
 
 
 # --- package and installation ---------------------------------------------------
@@ -118,13 +131,16 @@ def check_target(target: Path) -> None:
 
 @contextmanager
 def update_lock(target: Path):
-    """The OS releases the lock when the process exits, including after an interruption."""
+    """Lock the installation during apply/rollback and remove the lock file on exit."""
     core = target / ".agents"
     lock_dir = core / ".git"
     if not lock_dir.is_dir():
         lock_dir = core / BACKUP
         lock_dir.mkdir(exist_ok=True)
-    with (lock_dir / "s-a-update.lock").open("ab") as handle:
+    lock_path = lock_dir / "s-a-update.lock"
+    handle = lock_path.open("ab")
+    acquired = False
+    try:
         handle.seek(0)
         try:
             if os.name == "nt":
@@ -133,9 +149,24 @@ def update_lock(target: Path):
             else:
                 import fcntl
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquired = True
         except OSError as exc:
             raise Refused(f"cannot lock {target}; another update or rollback may be running: {exc}") from None
         yield
+    finally:
+        if acquired and os.name == "nt":
+            try:
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+        handle.close()
+        if acquired:
+            try:
+                lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def latest_update(target: Path) -> tuple[Path, dict] | None:
@@ -172,13 +203,90 @@ def disk_hash(path: Path) -> str | None:
     return sha256(path) if path.is_file() and not path.is_symlink() else NOT_A_FILE
 
 
+def link_target(path: Path) -> str | None:
+    """Target of a symlink or Windows junction; None for anything else."""
+    try:
+        raw = os.readlink(path)
+    except (OSError, ValueError):
+        return None
+    for prefix, replacement in (("\\\\?\\UNC\\", "\\\\"), ("\\\\?\\", "")):
+        if raw.startswith(prefix):
+            return replacement + raw[len(prefix):]
+    return raw
+
+
 def is_link(path: Path) -> bool:
     """True for a symlink or a Windows junction."""
-    try:
-        os.readlink(path)
-        return True
-    except (OSError, ValueError):
+    return os.path.islink(path) or link_target(path) is not None
+
+
+def points_to(link: Path, expected: Path) -> bool:
+    raw = link_target(link)
+    if raw is None:
         return False
+    resolved = Path(raw) if Path(raw).is_absolute() else link.parent / raw
+    return os.path.normcase(os.path.normpath(resolved)) == os.path.normcase(os.path.normpath(expected))
+
+
+def pending_skill_links(target: Path, plan: dict, deleted: set[str]) -> list[Path]:
+    """Return .claude/skills/<slug> paths that sa.py sync will need to create or repair after apply."""
+    slugs: set[str] = set()
+    for path in plan["manifest"]["kit"]:
+        parts = path.split("/")
+        if len(parts) == 4 and parts[0] == ".agents" and parts[1] == "skills" and parts[3] == "SKILL.md":
+            slugs.add(parts[2])
+    skills_dir = target / ".agents" / "skills"
+    if skills_dir.is_dir() and not is_link(skills_dir):
+        for folder in skills_dir.iterdir():
+            rel = f"{SKILLS}{folder.name}/SKILL.md"
+            if folder.is_dir() and not is_link(folder) and (folder / "SKILL.md").is_file() and rel not in deleted:
+                slugs.add(folder.name)
+    pending = []
+    for slug in sorted(slugs):
+        link = target / ".claude" / "skills" / slug
+        expected = target / ".agents" / "skills" / slug
+        if not (is_link(link) and points_to(link, expected)):
+            pending.append(link)
+    return pending
+
+
+def probe_windows_junction(expected_link: Path) -> None:
+    """Verify that this executor can create a Windows junction without touching the installation."""
+    with tempfile.TemporaryDirectory(prefix="sa-junction-preflight-") as scratch:
+        probe_target = Path(scratch) / "target"
+        probe_target.mkdir()
+        probe_link = Path(scratch) / "link"
+        try:
+            proc = subprocess.run(["cmd", "/c", "mklink", "/J", str(probe_link), str(probe_target)],
+                                  capture_output=True, stdin=subprocess.DEVNULL)
+        except OSError as exc:
+            raise Refused(
+                f"preflight junction check failed for {expected_link} (probe {probe_link}): "
+                f"{exc.strerror or exc}; run the update from a session allowed to create Windows junctions. "
+                "Nothing was changed."
+            ) from None
+        finally:
+            if is_link(probe_link):
+                try:
+                    os.rmdir(probe_link)
+                except OSError:
+                    pass
+        if proc.returncode:
+            detail = " ".join(decode_console(proc.stderr + proc.stdout).split()) or "unknown OS error"
+            raise Refused(
+                f"preflight junction check failed for {expected_link} (probe {probe_link}, exit {proc.returncode}): "
+                f"{detail}; run the update from a session allowed to create Windows junctions. Nothing was changed."
+            )
+
+
+def preflight_junctions(target: Path, plan: dict, actions: list[dict]) -> None:
+    """On Windows, test junction creation before changing any core files when sync needs skill links."""
+    if os.name != "nt":
+        return
+    deleted = {action["path"] for action in actions if action["kind"] == "delete"}
+    pending = pending_skill_links(target, plan, deleted)
+    if pending:
+        probe_windows_junction(pending[0])
 
 
 def skill_extras(target: Path, known: set[str], new: dict[str, str]) -> list[str]:
@@ -301,6 +409,16 @@ def hide_backup(target: Path) -> None:
         say(f"WARN git: cannot update .agents/.git/info/exclude: {exc}")
 
 
+def warn_backup_count(target: Path) -> None:
+    base = target / ".agents" / BACKUP
+    if not base.is_dir() or is_link(base):
+        return
+    folders = [entry for entry in base.iterdir() if entry.is_dir() and not is_link(entry)]
+    if len(folders) > BACKUP_WARN_LIMIT:
+        say(f"WARN update-backup: {len(folders)} rollback folders in .agents/{BACKUP}/ "
+            f"(limit {BACKUP_WARN_LIMIT}); remove older ones you no longer need")
+
+
 def run_sa(target: Path, command: str, *args: str) -> tuple[int, list[str]]:
     """Run python sa.py <command> in the target with this interpreter and relay its output."""
     proc = subprocess.run([sys.executable, str(target / "sa.py"), command, *args], cwd=target, capture_output=True,
@@ -351,12 +469,12 @@ def make_backup(target: Path, plan: dict, actions: list[dict]) -> tuple[Path, di
     hide_backup(target)
     try:
         folder.mkdir(parents=True)
-        with zipfile.ZipFile(folder / "files.zip", "w", zipfile.ZIP_STORED) as archive:
+        with zipfile.ZipFile(folder / "files.zip", "w", zipfile.ZIP_STORED) as bundle:
             for path in saved:
-                archive.write(target / path, path)
-        with zipfile.ZipFile(folder / "files.zip") as archive:
+                bundle.write(target / path, path)
+        with zipfile.ZipFile(folder / "files.zip") as bundle:
             for path in saved:
-                if hashlib.sha256(archive.read(path)).hexdigest() != sha256(target / path):
+                if hashlib.sha256(bundle.read(path)).hexdigest() != sha256(target / path):
                     raise OSError(f"the copy of {path} differs from the file")
         after = {action["path"]: plan["manifest"]["kit"].get(action["path"])
                  for action in actions if action["kind"] != "kept"}
@@ -377,14 +495,14 @@ def restore_plan(target: Path, folder: Path, journal: dict) -> list[tuple[str, b
             raise Refused(f"legacy rollback journal in {folder} needs its matching release package")
         after = {action["path"]: manifest["kit"].get(action["path"]) for action in journal["actions"]}
     changes, conflicts = [], []
-    with zipfile.ZipFile(folder / "files.zip") as archive:
+    with zipfile.ZipFile(folder / "files.zip") as bundle:
         for action in journal["actions"]:
             path, kind = action["path"], action["kind"]
             check_table("journal", {path: ""})
             if is_protected(path) or kind == "kept":
                 continue
             if kind in ("replace", "delete"):
-                original = archive.read(path)
+                original = bundle.read(path)
                 before = hashlib.sha256(original).hexdigest()
             elif kind == "add":
                 original = before = None
@@ -429,35 +547,45 @@ def restore_failed(folder: Path, exc: Exception) -> int:
 
 # --- commands ------------------------------------------------------------------------
 
+def pending_workspaces(target: Path, plan: dict) -> list[str]:
+    """Default system spheres shipped with this release that are still absent in the installation."""
+    kit = plan["manifest"]["kit"]
+    wanted = []
+    skill = f"{SKILLS}skill-machine/SKILL.md"
+    if (skill in kit and (target / skill).is_file()
+            and not os.path.lexists(target / "system-projects" / "skill-machine")):
+        wanted.append("skill-machine")
+    if (LIBRARY_MODULE in kit and (target / LIBRARY_MODULE).is_file()
+            and not os.path.lexists(target / "system-projects" / "skill-library")):
+        wanted.append("skill-library")
+    return wanted
+
+
+def provision_workspaces(target: Path, plan: dict) -> bool:
+    """Create missing default system spheres. Outside the kit; preserved by rollback."""
+    ok = True
+    for slug in pending_workspaces(target, plan):
+        if run_sa(target, "init", "--system", slug)[0]:
+            say(f"System workspace system-projects/{slug}/ is pending; resolve the INIT error, then rerun apply.")
+            ok = False
+    return ok
+
+
 def cmd_plan(target: Path) -> int:
     plan = prepare(target)
     if plan["current"]:
         say(f"ALREADY-UP-TO-DATE {plan['to']}")
-        if needs_skill_workspace(target, plan):
-            say("PENDING system-projects/skill-machine/; rerun apply to create it")
+        for slug in pending_workspaces(target, plan):
+            say(f"PENDING system-projects/{slug}/; rerun apply to create it")
         return 0
     print_plan(plan)
     return 0
 
 
-def needs_skill_workspace(target: Path, plan: dict) -> bool:
-    skill = f"{SKILLS}skill-machine/SKILL.md"
-    return (skill in plan["manifest"]["kit"] and (target / skill).is_file()
-            and not os.path.lexists(target / "system-projects" / "skill-machine"))
-
-
-def provision_skill_workspace(target: Path) -> bool:
-    # This project is outside the kit. Once created it is preserved by rollback.
-    if run_sa(target, "init", "--system", "skill-machine")[0]:
-        say("Skill Machine workspace is pending; resolve the INIT error, then rerun apply.")
-        return False
-    return True
-
-
 def cmd_apply(target: Path, conflicts: str | None) -> int:
     plan = prepare(target)
     if plan["current"]:
-        if needs_skill_workspace(target, plan) and not provision_skill_workspace(target):
+        if pending_workspaces(target, plan) and not provision_workspaces(target, plan):
             return 3
         say(f"ALREADY-UP-TO-DATE {plan['to']}")
         return 0
@@ -473,6 +601,7 @@ def cmd_apply(target: Path, conflicts: str | None) -> int:
     if kept and conflicts is None:
         raise Refused(f"{len(kept)} conflicts; nothing was changed. Ask the owner, then repeat with "
                       "--conflicts replace (their versions go to the rollback folder) or --conflicts keep")
+    preflight_junctions(target, plan, actions)
     actions += [{"path": path, "kind": "kept"} for path in kept]
     say(f"UPDATE {plan['from']} -> {plan['to']} (src {plan['manifest']['src']})")
     folder, journal = make_backup(target, plan, actions)
@@ -513,8 +642,9 @@ def cmd_apply(target: Path, conflicts: str | None) -> int:
         return 2
     commit_core(target, f"Update Soyuz-Apollo {plan['to']} (src {plan['manifest']['src']})")
     write_journal(folder, journal | {"status": "applied"})
-    provision_error = needs_skill_workspace(target, plan) and not provision_skill_workspace(target)
+    provision_error = bool(pending_workspaces(target, plan)) and not provision_workspaces(target, plan)
     problems = bool(run_sa(target, "doctor")[0]) or provision_error
+    warn_backup_count(target)
     for path in kept:
         say(f"KEPT {path} (core is partly old)")
     for line in sync_lines:
@@ -553,28 +683,29 @@ def cmd_rollback(target: Path) -> int:
     commit_core(target, f"Roll back update to {journal['to']}")
     write_journal(found, journal | {"status": "rolled-back"})
     problems = run_sa(target, "doctor")[0] or problems
+    warn_backup_count(target)
     say(f"ROLLED-BACK-WITH-PROBLEMS {journal['to']} -> {journal['from']}; read the SYNC and DOCTOR lines" if problems
         else f"ROLLED-BACK {journal['to']} -> {journal['from']}")
     return 3 if problems else 0
 
 
-def cmd_verify(archive: Path) -> int:
-    checksum = archive.with_name(archive.name + ".sha256")
+def cmd_verify(zip_path: Path) -> int:
+    checksum = zip_path.with_name(zip_path.name + ".sha256")
     try:
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
         expected = (checksum.read_text(encoding="utf-8-sig").split() or [""])[0].lower()
-        with zipfile.ZipFile(archive) as package:
+        with zipfile.ZipFile(zip_path) as package:
             inside = package.read(MANIFEST)
         own = (PACKAGE / MANIFEST).read_bytes()
     except (OSError, KeyError, ValueError, zipfile.BadZipFile) as exc:
-        raise Refused(f"cannot verify {archive}: {exc}") from None
+        raise Refused(f"cannot verify {zip_path}: {exc}") from None
     if digest != expected:
-        raise Refused(f"checksum mismatch for {archive.name}: the file has {digest}, {checksum.name} says "
+        raise Refused(f"checksum mismatch for {zip_path.name}: the file has {digest}, {checksum.name} says "
                       f"{expected or 'nothing'}; download the release again")
     if inside != own:
-        raise Refused(f"{MANIFEST} inside {archive.name} differs from the one in this package; "
+        raise Refused(f"{MANIFEST} inside {zip_path.name} differs from the one in this package; "
                       "the package was not unpacked from this ZIP")
-    say(f"VERIFIED {archive.name} sha256 {digest}")
+    say(f"VERIFIED {zip_path.name} sha256 {digest}")
     return 0
 
 

@@ -1,21 +1,20 @@
 """
 ---
 name: s-a-policy
-description: Loads and checks the permission policy .agents/policy.toml and the archive path from .agents/config/instance.toml.
+description: Loads and checks the permission policy .agents/policy.toml.
 type: script
-inputs: none; imported by sync, doctor and archive
+inputs: none; imported by sync and doctor
 outputs: none
-side_effects: none; reads .agents/policy.toml and .agents/config/instance.toml
+side_effects: none; reads .agents/policy.toml
 destructive: false
 requires_owner: false
-version: 0.5.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """
 
 from __future__ import annotations
 
-import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -25,14 +24,12 @@ from . import common
 from .common import Refused
 
 POLICY = ".agents/policy.toml"
-INSTANCE = ".agents/config/instance.toml"
-ARCHIVE = "{archive}"
 SECTIONS = {"read_deny": ("paths", "globs"), "write_deny": ("paths",),
             "command_deny": ("prefix", "why"), "command_ask": ("prefix", "why")}
 
 
 class PolicyError(Refused):
-    """policy.toml or the archive path cannot be used; sync and archive refuse, doctor reports it."""
+    """policy.toml cannot be used; sync refuses, doctor reports it."""
 
     def __init__(self, path: str, problem: str) -> None:
         super().__init__(f"{path}: {problem}")
@@ -70,8 +67,8 @@ def load(root: Path) -> Policy:
     result = Policy(strings(read, "paths", "read_deny"), strings(read, "globs", "read_deny"),
                     strings(write, "paths", "write_deny"), rules(data, "command_deny"), rules(data, "command_ask"))
     for item in result.read_paths:
-        if item != ARCHIVE and not Path(item).is_absolute():
-            raise invalid(f"read_deny.paths entry {item!r} must be {ARCHIVE} or an absolute path")
+        if not Path(item).is_absolute():
+            raise invalid(f"read_deny.paths entry {item!r} must be an absolute path")
     for item in result.write_paths:
         parts = PurePosixPath(item).parts
         if "\\" in item or PurePosixPath(item).is_absolute() or not parts or ".." in parts or item != "/".join(parts):
@@ -105,23 +102,6 @@ def rules(data: dict[str, Any], key: str) -> tuple[Rule, ...]:
             raise invalid(f"{key}.why must be a non-empty string")
         found.append(Rule(prefix, item["why"]))
     return tuple(found)
-
-
-def archive(root: Path) -> tuple[Path, bool]:
-    """The archive folder and whether paths.archive is set; it must be absolute and must not overlap the root."""
-    value = parse(root, INSTANCE, missing="").get("paths", {})
-    value = value.get("archive", "") if isinstance(value, dict) else None
-    if not isinstance(value, str):
-        raise PolicyError(INSTANCE, "paths.archive must be a string")
-    value = value.strip()
-    folder = Path(os.path.normpath(value)) if value else root.parent / f"{root.name}-archive"
-    if not folder.is_absolute():
-        raise PolicyError(INSTANCE, f"paths.archive {value!r} is not an absolute path; "
-                                    "set an absolute folder outside the installation")
-    if folder.is_relative_to(root) or root.is_relative_to(folder):
-        raise PolicyError(INSTANCE, f"the archive {folder} overlaps the installation {root}; "
-                                    "set paths.archive to a folder outside it")
-    return folder, bool(value)
 
 
 def parse(root: Path, name: str, missing: str) -> dict[str, Any]:

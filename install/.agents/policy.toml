@@ -1,10 +1,8 @@
 # Soyuz-Apollo permission policy (ADR D16). Source for the client adapters that `python sa.py sync` generates.
-# {archive} = paths.archive from .agents/config/instance.toml; when empty, <installation>-archive next to the installation.
 # Paths in write_deny are relative to the installation root.
 
 [read_deny]
-# B1, B3
-paths = ["{archive}"]
+# B3
 globs = ["**/.env", "**/.env.*", "**/*.key", "**/*.pem"]
 
 [write_deny]

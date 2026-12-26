@@ -5,7 +5,7 @@ type: reference
 audience: agent
 load: on-demand
 scope: installation
-version: 0.5.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 
@@ -140,7 +140,8 @@ See `.agents/docs/glossary.md` for terms. If missing: use the English keys as wr
 - Exact rule (checked by `doctor`): an optional leading dot, then lowercase words of `a-z` and `0-9` joined by single hyphens, then optional extensions of the same form: `^\.?[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)*$`.
 - Exceptions:
   - names that clients or specifications require: `AGENTS.md`, `README.md`, `README.en.md`, `SKILL.md`, `LICENSE`, `VERSION`, and templates derived from them (`AGENTS.template.md`);
-  - Python modules use snake_case, `^[a-z0-9_]+\.py$` (`init_project.py`, `__init__.py`), because Python cannot import names with hyphens.
+  - Python modules use snake_case, `^[a-z0-9_]+\.py$` (`init_project.py`, `__init__.py`), because Python cannot import names with hyphens;
+  - hypothesis records inside a `hypotheses/` folder use `H-YYYYMMDD-<slug>.json` (`^H-[0-9]{8}-[a-z0-9]+(-[a-z0-9]+)*\.json$`).
 - Brand names are for people (`S-A-Satellite`); ids are for files (`s-a-satellite`).
 - Prefix dated documents with the date: `YYYY-MM-DD-<topic>.md`.
 - Inside `projects/<name>/`, the owner's notes and documents may use any language and spaces. Scripts and configs there still follow this rule.
@@ -279,7 +280,7 @@ tmp/
 - More proofs:
   - a link in `.claude/skills/` is managed only when its target is `.agents/skills/<same name>`; a link with any other target is owner content, even when it is broken;
   - a Git repository is managed only when its local `.git/config` has `soyuz-apollo.managed = true`, which `sa init` sets when it creates the repository. Only then does `sa` set its local Git keys. The first commit signed `Agent: s-a-satellite` is provenance, not proof.
-- New outputs (backup and archive folders) are created as new folders only; an existing target is a refusal.
+- New outputs (backup folders) are created as new folders only; an existing target is a refusal.
 - Taking over an owner file is allowed only where a command documents it, and only on an explicit owner command. There are exactly three: `python update.py apply --conflicts replace` from a release package (release files the owner edited; the owner's version goes to the rollback folder), `python sa.py sync --force` (the root `AGENTS.md` only), and `python sa.py init <name> --adopt` (marks an existing project repository as managed and sets its Git keys; changes no files). Agents never pass these flags on their own.
 - The updater `update.py` of a release package replaces or deletes a release file only when its SHA-256 equals the hash that the package records for the installed version. Any other content is a conflict that only an explicit owner choice resolves. The installation itself holds no manifest.
 - Never merge foreign configuration files. Never keep a separate manifest for ownership.

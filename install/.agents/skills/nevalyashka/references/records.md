@@ -31,13 +31,15 @@ python -B <package>/scripts/record_memory.py <installation> projects/<name> chro
 python -B <package>/scripts/record_memory.py <installation> projects/<name> hypothesis <input.json> --owner-request "<owner words>"
 ```
 
-The writer reports `path`, `records_directory`, and `records_mode`. See [Memory storage](state-schema.md) for the default destination. Use `--records system-projects/<sphere>/<kind>/<name>` for an explicitly linked legacy directory, where `<kind>` is the first component of the selected project path. The writer refuses concurrent writes to the same file. If a conflict remains after the other writer has exited, report it to the owner.
+For an explicit installation-wide record, use `_installation` in place of the project path. This scope accepts chronicles only. The active volume seals after 20 events by default; `--max-events N` overrides the limit for this invocation.
+
+The writer verifies the written bytes independently and confirms discovery through the inventory logic before reporting `verified: true`. It reports `path`, `records_directory`, and `records_mode`. See [Memory storage](state-schema.md) for the default destination. Use `--records system-projects/<sphere>/<kind>/<name>` for an explicitly linked legacy directory, where `<kind>` is the first component of the selected project path. The writer refuses concurrent writes to the same file. If a conflict remains after the other writer has exited, report it to the owner.
 
 ## Chronicle input
 
 Provide `chat_id`, `scope`, `recorded_at`, and `events` in source order. Each event has `topic`, `type`, `author`, `text`, and `source`. Add `time`, `meaning`, `open`, and a stable `event_id` when available.
 
-Use an event type of `owner thought`, `owner decision`, `agent proposal`, `open question`, `observation`, `verified result`, or `correction`. Set `author` to `owner` only for a visible owner message. Choose a confirmed chat identifier or a stable local key. The writer extends one file per chat and assigns the next event number.
+Use an event type of `owner thought`, `owner decision`, `agent proposal`, `open question`, `observation`, `verified result`, or `correction`. Set `author` to `owner` only for a visible owner message. Choose a confirmed chat identifier or a stable local key. The writer appends to the active volume at this scope, preserves session provenance, and assigns the next event number.
 
 ## Hypothesis input
 

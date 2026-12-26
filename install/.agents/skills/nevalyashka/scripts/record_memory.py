@@ -20,9 +20,18 @@ import os
 import re
 import tempfile
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 
-from project_sources import linked, protected, records_destination, scoped_path, select_project
+from project_sources import (
+    INSTALLATION, find_chronicles, inventory, linked, numbered_volumes, protected,
+    records_destination, scoped_path, select_project,
+)
+
+MAX_EVENTS = 20
+OPENED = re.compile(r"^<!-- opened ([0-9-]+) -->$", re.MULTILINE)
+KEY = re.compile(r"<!-- nevalyashka-event ([0-9a-f]{64}) -->")
+DRIVE_PATH = re.compile(r"(?<![A-Za-z0-9:/])/+[A-Za-z]:[/\\]")
 
 CHAT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}")
 HYPOTHESIS_ID = re.compile(r"H-[0-9]{8}-[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -87,6 +96,8 @@ def write_record(path: Path, before: bytes | None, content: str) -> None:
         if current != before:
             raise ValueError("Record changed during writing")
         temp.replace(path)
+        if linked(path) or path.read_bytes() != content.encode("utf-8"):
+            raise ValueError("Post-write byte verification failed")
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)
@@ -95,6 +106,8 @@ def write_record(path: Path, before: bytes | None, content: str) -> None:
 def event_data(raw: object) -> dict[str, str]:
     event = object_field(raw, "Event")
     result = {key: text_field(event, key) for key in ("topic", "type", "author", "text", "source")}
+    if DRIVE_PATH.search(result["source"]):
+        raise ValueError("Drive citations must not start with a slash before the drive letter")
     if result["type"] not in EVENT_TYPES:
         raise ValueError("Unknown event type")
     if result["type"] in {"owner decision", "owner thought"} and result["author"] != "owner":
@@ -126,40 +139,98 @@ def formatted_event(number: int, event: dict[str, str], key: str) -> str:
     )
 
 
-def chronicle(root: Path, dest: Path, project: Path, data: dict) -> dict:
+def read_bytes(path: Path) -> bytes | None:
+    if path.is_symlink() or (path.exists() and linked(path)):
+        raise ValueError("Record path is a link")
+    return path.read_bytes() if path.exists() else None
+
+
+def chronicle(root: Path, dest: Path, project: Path, data: dict, limit: int = MAX_EVENTS) -> dict:
     chat = text_field(data, "chat_id")
     if not CHAT_ID.fullmatch(chat):
         raise ValueError("Chat ID must be a safe filename")
-    events = data.get("events")
-    if not isinstance(events, list) or not events:
-        raise ValueError("Provide at least one event")
-    records = [event_data(event) for event in events]
-
-    route = dest.relative_to(root) / "chronicle" / "chats" / f"{chat}.md"
-    path = scoped_path(root, route)
-    with record_lock(path):
-        before = path.read_bytes() if path.exists() else None
-        original = before.decode("utf-8") if before is not None else (
-            f"# Летопись чата {chat}: реестр событий\n\n"
-            f"- Проект: {project.relative_to(root).as_posix()}\n"
-            f"- Источник: чат {chat}\n"
-            f'- Охват: {one_line(text_field(data, "scope", "unknown"))}\n'
-            f'- Время записи: {one_line(text_field(data, "recorded_at", "unknown"))}\n'
-        )
-        number = max((int(item) for item in EVENT_NUMBER.findall(original)), default=0)
-        known = set(re.findall(r"<!-- nevalyashka-event ([0-9a-f]{64}) -->", original))
-        added = []
-        for event in records:
+    inputs = data.get("events")
+    if not isinstance(inputs, list) or not inputs or limit < 1:
+        raise ValueError("Provide events and a positive max-events limit")
+    events = [event_data(event) for event in inputs]
+    scope = INSTALLATION if project == root else project.relative_to(root).as_posix()
+    today = date.today().isoformat()
+    blank = f"# Chronicle: {scope}\n\n<!-- opened {today} -->\n"
+    folder = scoped_path(root, dest.relative_to(root) / "chronicle")
+    active = scoped_path(root, folder.relative_to(root) / "current.md")
+    index = scoped_path(root, folder.relative_to(root) / "index.md")
+    legacy = scoped_path(root, folder.relative_to(root) / "chats" / f"{chat}.md")
+    with record_lock(active):
+        before = read_bytes(active)
+        body = before.decode("utf-8") if before is not None else blank
+        volumes = [(p, p.read_text(encoding="utf-8")) for p in numbered_volumes(folder)]
+        interrupted = bool(volumes and EVENT_NUMBER.search(body) and volumes[-1][1].startswith(body))
+        if interrupted:
+            body = blank
+        seen = set(KEY.findall(body))
+        archived_bodies = [text for _, text in volumes]
+        for stored in archived_bodies:
+            seen.update(KEY.findall(stored))
+        old = read_bytes(legacy)
+        if old:
+            seen.update(KEY.findall(old.decode("utf-8")))
+        number = max((int(n) for text in [*archived_bodies, body] for n in EVENT_NUMBER.findall(text)), default=0)
+        added = 0
+        changed = set()
+        last = active
+        for event in events:
             key = event_key(event)
-            if key in known:
+            if key in seen:
                 continue
+            seen.add(key)
             number += 1
-            added.append(formatted_event(number, event, key))
-            known.add(key)
-        if added:
-            prefix = original + ("\n" if original.endswith("\n") else "\n\n")
-            write_record(path, before, prefix + "\n".join(added))
-    return {"path": route.as_posix(), "added": len(added)}
+            added += 1
+            block = formatted_event(number, event, key)
+            metadata = (
+                f"- Session: {chat}\n"
+                f'- Coverage: {one_line(text_field(data, "scope", "unknown"))}\n'
+                f'- Recorded: {one_line(text_field(data, "recorded_at", "unknown"))}\n'
+            )
+            body += "\n" + block.replace(f"<!-- nevalyashka-event {key} -->\n",
+                                           f"<!-- nevalyashka-event {key} -->\n" + metadata, 1)
+            last = active
+            if len(EVENT_NUMBER.findall(body)) >= limit:
+                opened = OPENED.search(body)
+                start = date.fromisoformat(opened.group(1)).isoformat() if opened else today
+                archive = folder / "archive"
+                archive.mkdir(exist_ok=True)
+                if linked(archive):
+                    raise ValueError("Chronicle archive must not be a link")
+                last = archive / f"vol-{len(volumes) + 1:03d}-{start}-to-{today}.md"
+                write_record(last, None, body)
+                changed.add(last)
+                volumes.append((last, body))
+                body = blank
+                write_record(active, before, body)
+                before = body.encode("utf-8")
+        if (added or interrupted) and before != body.encode("utf-8"):
+            write_record(active, before, body)
+            changed.add(active)
+        if added or interrupted or volumes:
+            lines = ["# Chronicle index", "", "- [Current volume](current.md)",
+                     "- Older chat files: run the inventory with --full.", ""]
+            for volume, text in volumes:
+                topics = [line.split(" · ", 2)[-1] for line in text.splitlines() if EVENT_NUMBER.match(line)]
+                summary = ", ".join(dict.fromkeys(topics))[:180].replace("<", "&lt;").replace(">", "&gt;")
+                lines.append(f"- [{volume.stem}](archive/{volume.name}) | {len(topics)} events | {summary}")
+            synopsis = "\n".join(lines).rstrip() + "\n"
+            previous = read_bytes(index)
+            if previous != synopsis.encode("utf-8"):
+                write_record(index, previous, synopsis)
+                changed.add(index)
+        if not added and not active.exists() and old:
+            last = legacy
+        changed.add(last)
+        files, _ = ([], []) if project == root else inventory(project, root, excluded=root / "system-projects/nevalyashka/memory")
+        known, _ = find_chronicles(root, project, files, dest, None, full=True)
+        if any(path.relative_to(root).as_posix() not in known for path in changed):
+            raise ValueError("Post-write discovery failed")
+    return {"path": last.relative_to(root).as_posix(), "added": added, "verified": True}
 
 
 def claim_rule(data: dict, key: str) -> dict[str, str]:
@@ -204,6 +275,7 @@ def main() -> int:
     parser.add_argument("record", type=Path)
     parser.add_argument("--owner-request")
     parser.add_argument("--records")
+    parser.add_argument("--max-events", type=int, default=MAX_EVENTS)
     args = parser.parse_args()
     try:
         if not args.owner_request or not args.owner_request.strip():
@@ -213,8 +285,10 @@ def main() -> int:
         destination, mode = records_destination(root, project, args.records)
         if destination.exists() and not destination.is_dir():
             raise ValueError("The project records path is not a directory")
+        if project == root and args.kind != "chronicle":
+            raise ValueError("Installation scope supports chronicles only")
         data = read_input(args.record)
-        result = (chronicle(root, destination, project, data) if args.kind == "chronicle"
+        result = (chronicle(root, destination, project, data, args.max_events) if args.kind == "chronicle"
                   else hypothesis(root, destination, data))
         print(json.dumps({
             **result,

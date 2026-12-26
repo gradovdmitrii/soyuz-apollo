@@ -8,7 +8,7 @@ outputs: none
 side_effects: none; sync writes the rendered text
 destructive: false
 requires_owner: false
-version: 0.5.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """
@@ -19,7 +19,7 @@ import json
 import re
 from pathlib import Path
 
-from .policy import ARCHIVE, POLICY, Policy, Rule
+from .policy import POLICY, Policy, Rule
 
 CLAUDE = ".claude/settings.json"
 CODEX_CONFIG = ".codex/config.toml"
@@ -36,9 +36,9 @@ OWNER_HINT = {
 CMDLET = re.compile(r"[A-Z][a-z]+-[A-Z][A-Za-z]+")
 
 
-def render(root: Path, rules: Policy, archive: Path) -> dict[str, str]:
+def render(root: Path, rules: Policy) -> dict[str, str]:
     """Fresh text of every adapter, keyed by its path relative to the root; same input, same bytes."""
-    reads = [archive if item == ARCHIVE else Path(item) for item in rules.read_paths]
+    reads = [Path(item) for item in rules.read_paths]
     return {CLAUDE: claude_settings(root, rules, reads), CODEX_CONFIG: codex_config(rules, reads),
             CODEX_RULES: codex_rules(rules)}
 
@@ -77,9 +77,10 @@ def codex_path(path: Path) -> str:
 
 def codex_config(rules: Policy, reads: list[Path]) -> str:
     lines = [HASH_MARKER, 'default_permissions = "s-a"', "", "[permissions.s-a]",
-             'description = "Soyuz-Apollo installation: boundaries B1, B3, B6."', 'extends = ":workspace"', "",
-             "[permissions.s-a.filesystem]"]
-    lines += [f'{quote(codex_path(path))} = "deny"' for path in reads]
+             'description = "Soyuz-Apollo installation: boundaries B3, B6."', 'extends = ":workspace"']
+    if reads:
+        lines += ["", "[permissions.s-a.filesystem]"]
+        lines += [f'{quote(codex_path(path))} = "deny"' for path in reads]
     lines += ["", '[permissions.s-a.filesystem.":workspace_roots"]']
     lines += [f'{quote(glob)} = "deny"' for glob in rules.read_globs]
     lines += [f'{quote(item)} = "read"' for item in rules.write_paths]

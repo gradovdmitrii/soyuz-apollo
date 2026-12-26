@@ -3,12 +3,12 @@
 name: s-a-satellite
 description: Facade of S-A-Satellite, the Soyuz-Apollo tool - run python sa.py <command> from the installation root; python sa.py --help lists the commands.
 type: script
-inputs: init [name] [--system] [--adopt], sync [--force], doctor, commit <paths> -m <message>, backup [--dest DIR], archive add <path> [--remove], archive list
+inputs: init [name] [--system] [--adopt], sync [--force], doctor [--deep NAME], commit <paths> -m <message>, backup [--dest DIR], library <sync|list|pin|unpin|status>
 outputs: command output; exit 0 ok, 1 refused or checks failed, 2 unexpected error
 side_effects: those of the chosen command; never writes Python bytecode
 destructive: false
 requires_owner: false
-version: 0.2.0
+version: 0.6.0
 origin: Soyuz-Apollo Framework | by Dmitrii Gradov | 2026-10
 ---
 """
